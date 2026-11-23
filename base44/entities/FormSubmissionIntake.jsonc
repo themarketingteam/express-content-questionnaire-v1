@@ -224,7 +224,9 @@
     },
     "retention_policy": {
       "type": "string",
-      "enum": ["indefinite_until_manual_deletion"],
+      "enum": [
+        "indefinite_until_manual_deletion"
+      ],
       "default": "indefinite_until_manual_deletion"
     },
     "retention_policy_version": {
@@ -234,6 +236,14 @@
     "retention_protected_at": {
       "type": "string",
       "format": "date-time"
+    },
+    "automatic_retry_job_key": {
+      "type": "string",
+      "description": "Verified automatic retry admission for the explicit submit attempt, not an answer field."
+    },
+    "automatic_retry_intent_version": {
+      "type": "string",
+      "description": "Version of the explicit server retry intent."
     }
   },
   "rls": {

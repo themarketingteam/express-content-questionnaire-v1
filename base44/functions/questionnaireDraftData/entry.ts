@@ -5,6 +5,7 @@ import {
   normalizeIdentityValue,
 } from '../../shared/questionnaireVersions.ts';
 import { applyDurableDraftMutation } from '../../shared/durableDraftMutation.ts';
+import { admitExpressRetryCheckpoint } from '../../shared/expressSubmissionRetry.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -652,6 +653,7 @@ Deno.serve(async (req) => {
       identity_confirmed_at: existing?.identity_confirmed_at
         || ((draft.business_name || draft.domain) ? new Date().toISOString() : ''),
     };
+    if (['submit_attempted', 'submit_failed', 'auto_repair_pending'].includes(String(nextDraft.status || ''))) nextDraft.automatic_retry_job_key = '';
     const versionType = nextDraft.status === 'submitted'
       ? 'submitted_snapshot'
       : String(nextDraft.status || '') === 'submit_failed'
@@ -701,6 +703,10 @@ Deno.serve(async (req) => {
       deliveryStage: result.duplicate ? 'draft_retry_materialized' : 'draft_versioned_and_materialized',
       identifier: sessionId,
     }));
+
+    if (['submit_attempted', 'submit_failed', 'auto_repair_pending'].includes(String(saved.status || ''))) {
+      await admitExpressRetryCheckpoint({ base44, draft: saved, admissionKind: 'explicit_saved_checkpoint' });
+    }
 
     return json({
       success: true,

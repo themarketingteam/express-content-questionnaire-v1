@@ -74,7 +74,6 @@ test("anonymous submission path persists every raw input and serializes idempote
   assert.equal(parsedSubmissionEntity.rls.create.user_condition.role, "admin");
 
   const repairSources = await Promise.all([
-    read("base44/functions/autoRepairRetryIntake/entry.ts"),
     read("base44/functions/retryQuestionnaireIntakeSubmission/entry.ts"),
     read("base44/functions/repairExpressQuestionnaireIntakeSubmission/entry.ts"),
   ]);
@@ -83,6 +82,10 @@ test("anonymous submission path persists every raw input and serializes idempote
     assert.match(source, /raw_responses_json/);
     assert.match(source, /transformed_payload_json/);
   }
+  const retired = await read("base44/functions/autoRepairRetryIntake/entry.ts");
+  assert.match(retired, /auth\.me/);
+  assert.match(retired, /legacy_repair_worker_retired/);
+  assert.doesNotMatch(retired, /fetch\(|\.create\(/);
   const browserResilience = await read("src/lib/expressSubmissionResilience.js");
   assert.doesNotMatch(browserResilience, /entities\.FormSubmission\.create/);
 

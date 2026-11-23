@@ -130,19 +130,21 @@ export async function safeDraftSave(args) {
     expandedQuestions,
     stage,
     requireConfirmation = false,
+    onFailure,
   } = args;
   
   try {
     if (saveDraftNow) {
       const result = await saveDraftNow({ ...draftData, businessName, domain });
       if (requireConfirmation && (!result || result.saved !== true || result.stale || result.finalized)) {
-        throw new Error('The final questionnaire checkpoint was not confirmed.');
+        throw Object.assign(new Error('The final questionnaire checkpoint was not confirmed.'), { status: 409, code: 'DRAFT_SNAPSHOT_NOT_CONFIRMED' });
       }
     } else if (requireConfirmation) {
       throw new Error('The questionnaire checkpoint service is unavailable.');
     }
     return true;
   } catch (saveErr) {
+    try { await onFailure?.(saveErr); } catch { /* The original local recovery copy is still retained below. */ }
     // Write indexed local backup if draft save fails during submit-related stages
     const isSubmitRelated = stage && (
       stage.startsWith('submit_') || 
@@ -207,6 +209,7 @@ export async function submitExpressQuestionnaire(args) {
     questionnaireSessionId,
     draftId,
     draftAccessKey,
+    draftBaseRevision,
     saveDraftNow,
     createDraftEvent,
     onFinalSubmitSuccess,
@@ -219,6 +222,17 @@ export async function submitExpressQuestionnaire(args) {
 
   // Step 1: Create response snapshot
   const responseSnapshot = structuredClone(responses || {});
+  let intentPayload = null;
+
+  // Capture explicit intent independently of the final-save response. The
+  // server keeps this exact snapshot; it never submits later draft edits.
+  if (draftId && draftAccessKey) {
+    try { intentPayload = buildExpressSubmissionPayload({ formData: responseSnapshot, businessName, domain, sessionId: questionnaireSessionId, submitAttemptId }); } catch { /* A malformed transform is retained for review, never repaired automatically. */ }
+    try {
+      await base44.functions.invoke('registerExpressSubmissionIntent', { draftId, sessionId: questionnaireSessionId,
+        accessKey: draftAccessKey, baseRevision: draftBaseRevision, rawResponses: responseSnapshot, payload: intentPayload });
+    } catch { /* The required final checkpoint and fallback admission still run. */ }
+  }
 
   // Step 2: Record submit_started event
   if (createDraftEvent) {
@@ -280,6 +294,13 @@ export async function submitExpressQuestionnaire(args) {
     expandedQuestions,
     stage: "submit_attempted",
     requireConfirmation: true,
+    onFailure: async (failure) => {
+      const status = Number(failure?.status || failure?.response?.status || 0);
+      if (draftId && draftAccessKey && ([400, 401, 403, 409, 422].includes(status) || failure?.draftSaveSuperseded)) {
+        await base44.functions.invoke('registerExpressSubmissionIntent', { draftId, sessionId: questionnaireSessionId,
+          accessKey: draftAccessKey, baseRevision: draftBaseRevision, rawResponses: responseSnapshot, payload: intentPayload, holdForReview: true });
+      }
+    },
   });
   if (!finalCheckpointConfirmed) {
     const safeMessage = 'Your latest answers have not been confirmed by the server. Reload the saved draft and resolve any save conflict before submitting.';
@@ -720,7 +741,7 @@ export async function submitExpressQuestionnaire(args) {
     try {
       const zapierPayload = buildExpressZapierPayload(transformedPayload);
       requireExpressSubmissionIntegrity(responseSnapshot, zapierPayload);
-      zapierResult = await sendExpressZapierSafe(zapierPayload);
+      zapierResult = await sendExpressZapierSafe(zapierPayload, { draftId, draftAccessKey });
       
       if (zapierResult.ok) {
         zapierSent = true;

@@ -1,0 +1,190 @@
+{
+  "name": "ExpressSubmissionRetryJob",
+  "type": "object",
+  "properties": {
+    "job_key": {
+      "type": "string"
+    },
+    "source_draft_id": {
+      "type": "string"
+    },
+    "source_intake_id": {
+      "type": "string"
+    },
+    "source_session_id": {
+      "type": "string"
+    },
+    "source_version_id": {
+      "type": "string"
+    },
+    "submission_attempt_id": {
+      "type": "string"
+    },
+    "submission_id": {
+      "type": "string"
+    },
+    "content_fingerprint": {
+      "type": "string"
+    },
+    "source_fingerprint": {
+      "type": "string"
+    },
+    "raw_responses_json": {
+      "type": "string"
+    },
+    "mapped_payload_json": {
+      "type": "string"
+    },
+    "outbound_payload_json": {
+      "type": "string"
+    },
+    "first_failed_at": {
+      "type": "string"
+    },
+    "next_retry_at": {
+      "type": "string"
+    },
+    "last_attempt_at": {
+      "type": "string"
+    },
+    "last_error_json": {
+      "type": "string"
+    },
+    "delivery_key": {
+      "type": "string"
+    },
+    "delivery_started_at": {
+      "type": "string"
+    },
+    "delivery_accepted_at": {
+      "type": "string"
+    },
+    "created_at_server": {
+      "type": "string"
+    },
+    "updated_at_server": {
+      "type": "string"
+    },
+    "admission_kind": {
+      "type": "string"
+    },
+    "exclusion_reason": {
+      "type": "string"
+    },
+    "idempotency_lock_token": {
+      "type": "string"
+    },
+    "idempotency_lock_key": {
+      "type": "string"
+    },
+    "idempotency_lock_expires_at": {
+      "type": "string"
+    },
+    "last_forced_at": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "processing",
+        "retry_waiting",
+        "submitted",
+        "delivery_unknown",
+        "needs_review",
+        "succeeded",
+        "cancelled",
+        "excluded"
+      ]
+    },
+    "stage": {
+      "type": "string",
+      "enum": [
+        "submission",
+        "delivery"
+      ]
+    },
+    "automatic_enabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "attempt_count": {
+      "type": "number",
+      "default": 0
+    },
+    "force_redelivery_count": {
+      "type": "number",
+      "default": 0
+    },
+    "delivery_http_status": {
+      "type": "number"
+    },
+    "retention_policy": {
+      "type": "string",
+      "enum": [
+        "indefinite_until_manual_deletion"
+      ],
+      "default": "indefinite_until_manual_deletion"
+    },
+    "retention_policy_version": {
+      "type": "string",
+      "default": "2026-08-18"
+    },
+    "retention_protected_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "state_revision": {
+      "type": "number",
+      "default": 0
+    },
+    "baseline_source_fingerprint": {
+      "type": "string"
+    },
+    "baseline_revision": {
+      "type": "number"
+    },
+    "intent_sequence": {
+      "type": "number",
+      "default": 0
+    },
+    "superseding_intent_admitted_at": {
+      "type": "string"
+    },
+    "superseded_by_job_key": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_key",
+    "source_draft_id",
+    "source_session_id",
+    "content_fingerprint",
+    "raw_responses_json",
+    "mapped_payload_json",
+    "status",
+    "stage"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

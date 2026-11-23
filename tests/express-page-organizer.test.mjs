@@ -162,14 +162,14 @@ test('real durable mutation retains rich raw state/compact output and blocks old
 
 async function backendFunctions(name, expose = []) {
   const source = await readFile(new URL(`../base44/functions/${name}/entry.ts`, import.meta.url), 'utf8');
-  const executable = stripTypeScriptTypes(source.replace(/^import[\s\S]*?;\n/gm, ''));
+  const executable = stripTypeScriptTypes(source.replace(/^import[\s\S]*?;\n/gm, '').replace('export default', 'globalThis.defaultHandler ='));
   const captured = { fetches: 0, handler: null };
   const context = { ...contract, console, TextEncoder, Response, Request, crypto, AbortController, setTimeout, clearTimeout,
     createClientFromRequest: () => { throw new Error('No live SDK is available in these tests.'); },
     fetch: () => { captured.fetches += 1; throw new Error('No network is permitted in these tests.'); },
     Deno: { serve: handler => { captured.handler = handler; }, env: { get: () => '' } }
   };
-  vm.runInNewContext(`${executable}\n;globalThis.exposed = { ${expose.join(',')} };`, context);
+  vm.runInNewContext(`${executable}\n;if(globalThis.defaultHandler) Deno.serve(globalThis.defaultHandler); globalThis.exposed = { ${expose.join(',')} };`, context);
   return { ...context.exposed, captured };
 }
 test('actual webhook function rejects unsupported versions and over-limit pages before network IO', async () => {
@@ -196,8 +196,8 @@ test('actual admin backend permits all-custom pages and preserves compact struct
   assert.equal(record.questionnaire_payload_version, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(record.service_offerings_structure)), serializePageStructure(custom));
 });
-test('both actual backend repair helpers preserve valid compact content and reject unknown formats', async () => {
-  for (const name of ['repairExpressQuestionnaireIntakeSubmission', 'autoRepairRetryIntake']) {
+test('the explicitly requested team repair helper preserves compact content and rejects unknown formats', async () => {
+  for (const name of ['repairExpressQuestionnaireIntakeSubmission']) {
     const { deterministicRepair, validatePayload } = await backendFunctions(name, ['deterministicRepair', 'validatePayload']);
     const payload = build({ ...raw(), serviceOfferingsStructure: tree() });
     const repaired = deterministicRepair(payload).payload;

@@ -70,16 +70,16 @@ export function buildExpressZapierPayload(transformedPayload) {
 /**
  * Send Express payload to Zapier via server-side function
  * @param {Object} payload - Express payload (metadata + userdata)
- * @param {{ timeoutMs?: number }} options - Optional configuration
+ * @param {{ timeoutMs?: number, draftId?: string, draftAccessKey?: string }} options - Optional configuration
  * @returns {Promise<Object>} - Result with ok, error, zapierStatus, zapierBody
  */
 export async function sendExpressZapierSafe(payload, options = {}) {
-  const { timeoutMs = DEFAULT_ZAPIER_TIMEOUT_MS } = options;
+  const { timeoutMs = DEFAULT_ZAPIER_TIMEOUT_MS, draftId, draftAccessKey } = options;
 
   try {
     // Invoke server-side function with timeout
     const response = await withClientTimeout(
-      () => base44.functions.invoke("sendExpressToZapier", payload),
+      () => base44.functions.invoke("sendExpressToZapier", draftId && draftAccessKey ? { payload, draftId, draftAccessKey } : payload),
       timeoutMs
     );
 

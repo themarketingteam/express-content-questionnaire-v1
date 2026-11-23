@@ -443,6 +443,26 @@
         "pages"
       ],
       "description": "Optional authoritative mapped page tree. Array position is sibling priority. New pages contain label and source, with children only for nonempty parents; optional historical id/catalogId and empty children remain readable."
+    },
+    "automatic_retry_intent_version": {
+      "type": "string",
+      "description": "Explicit server-created submission delivery intent; absent on historical receipts."
+    },
+    "automatic_retry_job_key": {
+      "type": "string",
+      "description": "Frozen exact-content retry job key."
+    },
+    "automatic_retry_next_at": {
+      "type": "string",
+      "description": "Next automatic retry eligibility in UTC."
+    },
+    "automatic_retry_delivery_state": {
+      "type": "string",
+      "description": "Durable delivery state: pending, accepted, or unknown."
+    },
+    "automatic_retry_admitted_at": {
+      "type": "string",
+      "description": "Server confirmation that the receipt is backed by its durable retry/delivery ledger."
     }
   },
   "required": [],

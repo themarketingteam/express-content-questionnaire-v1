@@ -10,6 +10,7 @@ import {
 } from '../../shared/submissionIdentityRecovery.js';
 import { applyDurableDraftMutation } from '../../shared/durableDraftMutation.ts';
 import { createQuestionnaireVersion } from '../../shared/questionnaireVersions.ts';
+import { prepareExpressRetryJob, assertCurrentExpressRetryIntent, attachExpressRetryReceipt, deliverExpressRetryJob, expressRetryReceiptMarkers } from '../../shared/expressSubmissionRetry.ts';
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────
 
@@ -801,7 +802,10 @@ Deno.serve(async (req) => {
     const rawResponsesSnapshot = sourceType === 'intake'
       ? source.record.raw_responses_json
       : source.record.responses_json;
-    const submissionRecord = mapToFormSubmissionRecord(finalPayload, rawResponsesSnapshot);
+    let repairRetryJob = await prepareExpressRetryJob({ base44, draft: coordinatorDraft, lease, rawResponses: rawResponsesSnapshot,
+      payload: finalPayload, intakeId: sourceType === 'intake' ? sourceId : '', admissionKind: 'manual_repair', trustedManual: true });
+    repairRetryJob = await assertCurrentExpressRetryIntent({ base44, job: repairRetryJob, lease });
+    const submissionRecord: JsonRecord = { ...mapToFormSubmissionRecord(finalPayload, rawResponsesSnapshot), ...expressRetryReceiptMarkers(repairRetryJob) };
     if (sourceType === 'draft') submissionRecord.linked_draft_id = sourceId;
     submissionRecord.retention_policy = 'indefinite_until_manual_deletion';
     submissionRecord.retention_policy_version = '2026-08-18';
@@ -889,45 +893,11 @@ Deno.serve(async (req) => {
       } catch { /* best effort */ }
     }
 
-    // ── Send repaired payload to Zapier ──
-    let zapierOk = false;
-    let zapierError = null;
-    const zapierWebhookUrl = Deno.env.get('EXPRESS_ZAPIER_WEBHOOK_URL')?.trim();
-    if (zapierWebhookUrl) {
-      try {
-        const zapierPayload = buildZapierPayload(finalPayload);
-        const zapierController = new AbortController();
-        const zapierTimeout = setTimeout(() => zapierController.abort(), 8000);
-        await lease.assertOwned();
-        const zapierRes = await fetch(zapierWebhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(zapierPayload),
-          signal: zapierController.signal,
-        });
-        clearTimeout(zapierTimeout);
-        if (zapierRes.ok) {
-          zapierOk = true;
-        } else {
-          const zapierText = await zapierRes.text().catch(() => '');
-          zapierError = `Zapier returned ${zapierRes.status}: ${zapierText}`;
-        }
-      } catch (zapierErr) {
-        zapierError = (zapierErr instanceof Error && zapierErr.name === 'AbortError')
-          ? 'Zapier delivery timed out'
-          : ((zapierErr instanceof Error ? zapierErr.message : String(zapierErr)) || 'Zapier delivery failed');
-      }
-    } else {
-      zapierError = 'EXPRESS_ZAPIER_WEBHOOK_URL not configured';
-    }
-
-    // Update FormSubmission with Zapier delivery status
-    try {
-      await base44.asServiceRole.entities.FormSubmission.update(createdId, zapierOk
-        ? { zapier_delivery_status: 'sent', zapier_sent: true, zapier_sent_at: now, zapier_error_json: '', zapier_attempt_count: 1 }
-        : { zapier_delivery_status: 'failed', zapier_sent: false, zapier_error_json: JSON.stringify({ message: zapierError }), zapier_attempt_count: 1 }
-      );
-    } catch { /* best effort */ }
+    repairRetryJob = await attachExpressRetryReceipt({ base44, job: repairRetryJob, receipt: createdSubmission });
+    const delivery = await deliverExpressRetryJob({ base44, job: repairRetryJob, draft: coordinatorDraft, lease,
+      webhookUrl: Deno.env.get('EXPRESS_ZAPIER_WEBHOOK_URL')?.trim(), fetchImpl: fetch, allowEarlyRetry: true });
+    const zapierOk = delivery.ok;
+    const zapierError = delivery.error || null;
 
     return Response.json({
       ok: true,
@@ -946,7 +916,7 @@ Deno.serve(async (req) => {
 
   } catch (error) {
     const organizerError = error as { code?: string; status?: number; message?: string };
-    if (organizerError?.code === 'existing_submission_integrity_mismatch') {
+    if (['existing_submission_integrity_mismatch', 'RETRY_INTENT_NOT_CURRENT'].includes(organizerError?.code || '')) {
       return Response.json({ success: false, ok: false, code: organizerError.code, error: organizerError.message }, { status: 409, headers: corsHeaders });
     }
     if (organizerError?.code === 'payload_integrity_mismatch') {

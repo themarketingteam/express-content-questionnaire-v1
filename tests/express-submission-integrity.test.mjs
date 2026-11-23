@@ -105,6 +105,12 @@ async function backendHarness({ failRetention = false, existingSubmission = null
   vm.runInNewContext(executable, {
     Response, TextEncoder, crypto, console,
     inspectExpressSubmissionIntegrity, payloadFromStoredExpressSubmission,
+    prepareExpressRetryJob: async () => ({ id: 'isolated-retry-job', job_key: 'isolated-retry-job', status: 'queued' }),
+    assertCurrentExpressRetryIntent: async ({ job }) => job,
+    linkExpressRetryIntake: async ({ job }) => job,
+    attachExpressRetryReceipt: async ({ job }) => job,
+    recordExpressRetryFailure: async ({ job }) => job,
+    expressRetryReceiptMarkers: () => ({}),
     Deno: { serve(value) { handler = value; } },
     createClientFromRequest() {
       return { asServiceRole: { entities: {

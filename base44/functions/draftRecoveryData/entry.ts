@@ -21,6 +21,7 @@ import {
 } from '../../shared/questionnaireVersions.ts';
 import { applyDurableDraftMutation } from '../../shared/durableDraftMutation.ts';
 import { withEntityLease } from '../../shared/entityLease.ts';
+import { expressRetrySummary } from '../../shared/expressSubmissionRetry.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -929,6 +930,32 @@ Deno.serve(async (req) => {
           submission,
           pdfVersions: sanitizePdfVersions(pdfVersions),
         });
+      }
+
+      case 'listAutomaticRetries': {
+        const query: Record<string, unknown> = {};
+        if (isNonEmptyString(body.draftId, 200)) query.source_draft_id = body.draftId;
+        else if (isNonEmptyString(body.intakeId, 200)) query.source_intake_id = body.intakeId;
+        else if (isNonEmptyString(body.submissionId, 200)) query.submission_id = body.submissionId;
+        else return json({ success: false, error: 'A recovery source is required.' }, 400);
+        if (isNonEmptyString(body.sessionId, 200)) query.source_session_id = body.sessionId;
+        const rows = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.filter(query, '-created_date', 100);
+        return json({ success: true, jobs: rows.map(expressRetrySummary) });
+      }
+
+      case 'cancelAutomaticRetry': {
+        if (!isNonEmptyString(body.jobId, 200)) return json({ success: false, error: 'A retry job is required.' }, 400);
+        const job = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.get(body.jobId);
+        await withEntityLease({ entity: base44.asServiceRole.entities.FormDraft, entityId: String(job.source_draft_id), purpose: `cancel-automatic-retry:${job.id}` }, async () => {
+          const current = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.get(job.id);
+          if (!current.delivery_accepted_at && ['queued', 'retry_waiting', 'submitted'].includes(current.status)) {
+            const changed = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.updateMany({ id: job.id, state_revision: current.state_revision ?? null, status: current.status, delivery_accepted_at: current.delivery_accepted_at ?? null },
+              { $set: { status: 'cancelled', automatic_enabled: false, next_retry_at: '', state_revision: Number(current.state_revision || 0) + 1, updated_at_server: new Date().toISOString() } });
+            const confirmed = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.get(job.id);
+            if (Number(changed?.updated) !== 1 || confirmed.status !== 'cancelled' || confirmed.automatic_enabled !== false) throw new Error('The stopped retry could not be verified.');
+          }
+        });
+        return json({ success: true });
       }
 
       case 'createDraftRecoveryLink': {

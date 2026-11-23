@@ -3,6 +3,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { withSubmissionSessionLease } from '../../shared/submissionCoordinator.ts';
 import { createQuestionnaireVersion } from '../../shared/questionnaireVersions.ts';
 import { inspectExpressSubmissionIntegrity, payloadFromStoredExpressSubmission } from '../../shared/expressSubmissionIntegrity.js';
+import { prepareExpressRetryJob, assertCurrentExpressRetryIntent, attachExpressRetryReceipt, linkExpressRetryIntake, recordExpressRetryFailure, expressRetryReceiptMarkers } from '../../shared/expressSubmissionRetry.ts';
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────
 
@@ -512,6 +513,9 @@ Deno.serve(async (req) => {
             return Response.json({ success: false, received: false, code: 'draft_changed_before_submit', error: { message: 'The saved draft changed before submission. Reload the current answers before retrying.' } }, { status: 409, headers: corsHeaders });
           }
         }
+        let retryJob = await prepareExpressRetryJob({ base44, draft: coordinatorDraft, lease,
+          rawResponses: rawResponseSnapshot, payload: transformedPayload, admissionKind: 'server_fallback' });
+        retryJob = await assertCurrentExpressRetryIntent({ base44, job: retryJob, lease, allowReview: true });
         // Persist the complete incoming snapshot before any validation or create
         // attempt. Anonymous and authenticated clients therefore have the same
         // server-side recovery guarantee.
@@ -571,6 +575,7 @@ Deno.serve(async (req) => {
       });
 
       const intake = await upsertIntake(base44, questionnaireSessionId, intakeData);
+      retryJob = await linkExpressRetryIntake({ base44, job: retryJob, intake });
       const failedNext = {
         ...checkpointDraft,
         status: 'auto_repair_pending',
@@ -595,6 +600,7 @@ Deno.serve(async (req) => {
       }, { headers: corsHeaders });
     }
 
+    retryJob = await assertCurrentExpressRetryIntent({ base44, job: retryJob, lease });
     // A submit-attempt receipt is the primary idempotency key. Session-level
     // dedupe is accepted only when both identity and payload fingerprints match.
     let existingSubmission: JsonRecord | null = null;
@@ -699,6 +705,7 @@ Deno.serve(async (req) => {
         linkedSubmissionId: existingSubmissionId,
       });
       const intake = await upsertIntake(base44, questionnaireSessionId, intakeData);
+      retryJob = await linkExpressRetryIntake({ base44, job: retryJob, intake });
       const submittedNext = {
         ...checkpointDraft,
         status: 'submitted',
@@ -722,6 +729,7 @@ Deno.serve(async (req) => {
         last_materialized_version_id: submittedVersion.id,
       });
 
+      retryJob = await attachExpressRetryReceipt({ base44, job: retryJob, receipt: existingSubmission });
       return Response.json({
         success: true, received: true, alreadySubmitted: true,
         submissionCreated: false, submissionId: existingSubmissionId,
@@ -748,6 +756,7 @@ Deno.serve(async (req) => {
     try {
       submission = await base44.asServiceRole.entities.FormSubmission.create({
         ...record,
+        ...expressRetryReceiptMarkers(retryJob),
         linked_draft_id: coordinatorDraft.id,
       });
     } catch (err) {
@@ -769,6 +778,7 @@ Deno.serve(async (req) => {
       });
 
       const intake = await upsertIntake(base44, questionnaireSessionId, intakeData);
+      retryJob = await linkExpressRetryIntake({ base44, job: retryJob, intake });
       const submittedNext = {
         ...checkpointDraft,
         status: 'submitted',
@@ -794,6 +804,7 @@ Deno.serve(async (req) => {
         last_materialized_version_id: submittedVersion.id,
       });
 
+      retryJob = await attachExpressRetryReceipt({ base44, job: retryJob, receipt: submission });
       return Response.json({
         success: true, received: true, submissionCreated: true,
         submissionId, submission, intakeId: intake?.id || null,
@@ -801,7 +812,9 @@ Deno.serve(async (req) => {
       }, { headers: corsHeaders });
     }
 
-    // FormSubmission create failed → intake only, mark for auto repair in 10 minutes
+    retryJob = await recordExpressRetryFailure({ base44, job: retryJob, failure: submissionError || { status: 500, message: 'Final submission creation failed.' } });
+
+    // Retain intake and exact content for the next eligible hourly retry.
     const intakeData = buildIntakePayload({
       status: 'auto_repair_pending',
       intakeReason: 'form_submission_create_failed',
@@ -814,6 +827,7 @@ Deno.serve(async (req) => {
     });
 
     const intake = await upsertIntake(base44, questionnaireSessionId, intakeData);
+      retryJob = await linkExpressRetryIntake({ base44, job: retryJob, intake });
     const failedNext = {
       ...checkpointDraft,
       status: 'auto_repair_pending',
@@ -844,7 +858,7 @@ Deno.serve(async (req) => {
 
   } catch (error) {
     const coordinationError = error as { code?: string; status?: number; message?: string };
-    if (['DRAFT_LEASE_LOST', 'DRAFT_WRITE_UNVERIFIED', 'DRAFT_SNAPSHOT_INVALID', 'DRAFT_ACCESS_DENIED', 'AMBIGUOUS_DRAFT_SESSION'].includes(coordinationError.code || '')) {
+    if (['DRAFT_LEASE_LOST', 'DRAFT_WRITE_UNVERIFIED', 'DRAFT_SNAPSHOT_INVALID', 'DRAFT_ACCESS_DENIED', 'AMBIGUOUS_DRAFT_SESSION', 'RETRY_INTENT_NOT_CURRENT'].includes(coordinationError.code || '')) {
       return Response.json({ success: false, received: false, code: coordinationError.code, error: { message: coordinationError.message } }, { status: coordinationError.code === 'DRAFT_ACCESS_DENIED' ? 403 : 409, headers: corsHeaders });
     }
     return Response.json({

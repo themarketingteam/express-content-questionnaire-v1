@@ -24,6 +24,7 @@ import RetentionRecoveryPanel from "@/components/admin/RetentionRecoveryPanel";
 import StandaloneSubmissionRow from "@/components/admin/StandaloneSubmissionRow";
 import QuestionnaireVersionSelector from "@/components/admin/QuestionnaireVersionSelector";
 import ExpressSeoPageCounts from "@/components/admin/ExpressSeoPageCounts";
+import AutomaticRetryStatus from "@/components/admin/AutomaticRetryStatus";
 import { EXPRESS_TEMPLATE_LOGO_DATA_URI } from "@/components/questionnaire/expressTemplateLogo.js";
 import { useDraftRecoveryAccess } from "@/lib/DraftRecoveryAccessContext";
 import { getBackendErrorMessage } from "@/lib/draftRecoveryAccess";
@@ -789,6 +790,8 @@ function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, r
             questionnaireVersion={selectedVersion}
             recoveryGrant={recoveryGrant}
           />
+
+          <AutomaticRetryStatus draftId={selectedVersion?.draftId || draft.id} sessionId={draft.session_id} recoveryGrant={recoveryGrant} />
 
           <div className="brand-action-group">
             <p className="brand-action-label">Actions</p>

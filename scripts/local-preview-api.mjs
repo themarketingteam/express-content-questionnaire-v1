@@ -144,6 +144,25 @@ export function createLocalApi(root, { dataDirectory = path.join(root, '.local-p
     return { success: true, received: true, submissionCreated: true, submissionId: record.id, submission: clone(record), localOnly: true, zapierSent: false };
   };
   const invokeOperation = (name, body = {}) => {
+    if (name === 'registerExpressSubmissionIntent') {
+      const draft = authorizedDraft(body);
+      if (body.draftId !== draft.id) fail('Local draft identity mismatch.', 409);
+      if (draft.status === 'submitted' || draft.final_submission_id) fail('Submitted answers are read-only.', 409, 'draft_finalized');
+      if (!Number.isSafeInteger(body.baseRevision) || body.baseRevision !== draft.last_confirmed_revision) fail('Reload before submitting a changed local draft.', 409, 'STALE_SUBMISSION_INTENT');
+      if (!body.rawResponses || typeof body.rawResponses !== 'object' || Array.isArray(body.rawResponses) || JSON.stringify(body.rawResponses).length > 1_000_000) fail('A bounded answer snapshot is required.');
+      const payload = body.payload || buildExpressSubmissionPayload({ formData: body.rawResponses, businessName: draft.business_name, domain: draft.domain, sessionId: draft.session_id });
+      assertValid(validateOrganizedSubmission({ payload, responses: body.rawResponses }));
+      requireExpressSubmissionIntegrity(body.rawResponses, payload);
+      const fingerprint = hash(JSON.stringify({ draftId: draft.id, responses: body.rawResponses, businessName: payload.metadata.business_name, domain: payload.metadata.businessDomain }));
+      const intents = state.submissionIntents ||= [];
+      let intent = intents.find((item) => item.fingerprint === fingerprint);
+      if (!intent) {
+        intent = { id: id('localintent'), fingerprint, sourceDraftId: draft.id, capturedAt: now(), responses: clone(body.rawResponses), payload: clone(payload), status: 'local_only', automaticEnabled: false };
+        intents.push(intent);
+      }
+      persist();
+      return { success: true, captured: true, localOnly: true, automaticRetry: { id: intent.id, status: intent.status, automaticEnabled: false } };
+    }
     if (name === 'questionnaireDraftData') {
       if (['bootstrap', 'bootstrap_new_client'].includes(body.action)) return bootstrap(body);
       if (body.action === 'load') return { success: true, draft: publicDraft(authorizedDraft(body)) };
@@ -155,11 +174,16 @@ export function createLocalApi(root, { dataDirectory = path.join(root, '.local-p
     if (name === 'validateExpressQuestionText') return { success: true, status: String(body.answer || '').trim() ? 'complete' : 'incomplete', score: 100, message: 'Local preview: remote AI validation is disconnected.', suggestions: [], reason_codes: [], fieldName: body.fieldName, questionId: body.questionId, validatedAt: now(), localOnly: true };
     if (name === 'submitExpressQuestionnaireFallback') return submission(body);
     if (name === 'sendExpressToZapier') {
-      assertValid(validateOrganizedPayload(body));
-      const record = [...state.submissions].reverse().find((item) => item.questionnaire_session_id === body.metadata?.questionnaire_session_id);
+      const payload = body.payload || body;
+      if (body.draftAccessKey) {
+        const draft = authorizedDraft({ sessionId: payload.metadata?.questionnaire_session_id, accessKey: body.draftAccessKey });
+        if (body.draftId && body.draftId !== draft.id) fail('Local draft identity mismatch.', 409);
+      }
+      assertValid(validateOrganizedPayload(payload));
+      const record = [...state.submissions].reverse().find((item) => item.questionnaire_session_id === payload.metadata?.questionnaire_session_id);
       if (!record) fail('No durable local submission exists for this delivery.', 409);
-      requireExpressSubmissionIntegrity(record.raw_responses, body);
-      state.captures.push({ id: id('capture'), route: name, capturedAt: now(), payload: clone(body), destination: 'LOCAL DISK ONLY — webhook intercepted' }); persist();
+      requireExpressSubmissionIntegrity(record.raw_responses, payload);
+      state.captures.push({ id: id('capture'), route: name, capturedAt: now(), payload: clone(payload), destination: 'LOCAL DISK ONLY — webhook intercepted' }); persist();
       return { success: true, localOnly: true, message: 'Captured on this computer; no webhook was called.' };
     }
     fail(`Function ${name} is unavailable locally. No remote fallback exists.`, 501, 'LOCAL_FUNCTION_UNAVAILABLE');

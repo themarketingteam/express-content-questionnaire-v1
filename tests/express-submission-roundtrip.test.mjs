@@ -168,5 +168,20 @@ test('draft credentials travel only to the persistence transport and never to ou
   const webhook = state.calls.find((call) => call.name === 'sendExpressToZapier').body;
   assert.equal(persisted.draftId, 'draft-123');
   assert.equal(persisted.draftAccessKey, draftAccessKey);
-  for (const content of [persisted.transformedPayload, persisted.diagnostics, persisted.submitContext, webhook]) assert.equal(JSON.stringify(content).includes(draftAccessKey), false);
+  assert.equal(webhook.draftAccessKey, draftAccessKey, 'The server delivery transport authenticates the draft separately from outbound content.');
+  for (const content of [persisted.transformedPayload, persisted.diagnostics, persisted.submitContext, webhook.payload]) assert.equal(JSON.stringify(content).includes(draftAccessKey), false);
+});
+
+test('known final-save conflicts hold captured intent while server500 preserves the scheduled recovery path', async () => {
+  for (const status of [409, 500]) {
+    state.calls = [];
+    await assert.rejects(submitExpressQuestionnaire(request(completeAnswers(), {
+      draftId: 'draft-123', draftAccessKey: 'private-source-access-key-12345678901234567890', draftBaseRevision: 1,
+      saveDraftNow: async () => { throw Object.assign(new Error('Controlled final-save failure'), { status }); },
+    })), /not been confirmed/i);
+    const intentCalls = state.calls.filter((call) => call.name === 'registerExpressSubmissionIntent');
+    assert.equal(intentCalls.length, status === 409 ? 2 : 1);
+    assert.equal(intentCalls.some((call) => call.body.holdForReview === true), status === 409);
+    assert.equal(state.calls.some((call) => call.name === 'submitExpressQuestionnaireFallback' || call.name === 'sendExpressToZapier'), false);
+  }
 });

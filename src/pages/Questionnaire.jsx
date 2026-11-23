@@ -1636,6 +1636,7 @@ export default function Questionnaire() {
         questionnaireSessionId,
         draftId: draftRecordIdRef.current,
         draftAccessKey: draftIdentity.accessKey,
+        draftBaseRevision: lastConfirmedRevisionRef.current,
         saveDraftNow,
         createDraftEvent,
         submitAttemptId: activeSubmitAttemptIdRef.current,

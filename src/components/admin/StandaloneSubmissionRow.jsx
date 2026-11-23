@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import ClientDataDeletionDialog from "@/components/admin/ClientDataDeletionDialog";
 import ExpressSeoPageCounts from "@/components/admin/ExpressSeoPageCounts";
+import AutomaticRetryStatus from "@/components/admin/AutomaticRetryStatus";
 import { getBackendErrorMessage } from "@/lib/draftRecoveryAccess";
 
 function displayDate(value) {
@@ -88,6 +89,7 @@ export default function StandaloneSubmissionRow({ submission: summary, onLoadDet
                   </div>
                 </div>
                 {snapshot.legacy && <div className="brand-legacy-warning"><AlertTriangle className="w-4 h-4" /><span>The original raw/transformed snapshot was never captured for this legacy submission. Its normalized submission fields remain available and are shown below.</span></div>}
+                <AutomaticRetryStatus submissionId={record.id} recoveryGrant={recoveryGrant} />
                 <div className="brand-action-group">
                   <p className="brand-action-label">Actions</p>
                   <div className="brand-action-buttons">

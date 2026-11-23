@@ -199,7 +199,12 @@
     },
     "draft_origin": {
       "type": "string",
-      "enum": ["existing_browser", "new_client_url", "manual_reset", "recovery_link"],
+      "enum": [
+        "existing_browser",
+        "new_client_url",
+        "manual_reset",
+        "recovery_link"
+      ],
       "description": "How this independent client draft was created"
     },
     "identity_confirmed_at": {
@@ -209,7 +214,11 @@
     },
     "persistence_health_status": {
       "type": "string",
-      "enum": ["healthy", "retrying", "retry_exhausted"],
+      "enum": [
+        "healthy",
+        "retrying",
+        "retry_exhausted"
+      ],
       "default": "healthy"
     },
     "last_persistence_telemetry_at": {
@@ -376,7 +385,9 @@
     },
     "retention_policy": {
       "type": "string",
-      "enum": ["indefinite_until_manual_deletion"],
+      "enum": [
+        "indefinite_until_manual_deletion"
+      ],
       "default": "indefinite_until_manual_deletion",
       "description": "Client data is retained indefinitely unless an authorized administrator manually deletes it"
     },
@@ -388,6 +399,14 @@
       "type": "string",
       "format": "date-time",
       "description": "When the indefinite-retention policy was applied to this record"
+    },
+    "automatic_retry_job_key": {
+      "type": "string",
+      "description": "Verified automatic retry admission for the explicit submit attempt, not an answer field."
+    },
+    "automatic_retry_intent_version": {
+      "type": "string",
+      "description": "Version of the explicit server retry intent."
     }
   },
   "rls": {
