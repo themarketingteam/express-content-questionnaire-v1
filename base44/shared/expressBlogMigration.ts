@@ -128,12 +128,13 @@ export async function expressBlogMigrationStatus(base44: any, receipt: any) {
 }
 
 export async function deliverExpressBlogMigration({
-  base44, jobId, webhookUrl, webhookToken, manual = false, fetchImpl = fetch,
+  base44, jobId, webhookUrl, webhookToken, manual = false, dueAtOrBefore, fetchImpl = fetch,
 }: {
-  base44: any; jobId: string; webhookUrl?: string; webhookToken?: string; manual?: boolean; fetchImpl?: typeof fetch;
+  base44: any; jobId: string; webhookUrl?: string; webhookToken?: string; manual?: boolean;
+  dueAtOrBefore?: string; fetchImpl?: typeof fetch;
 }) {
   const initial = await jobs(base44).get(jobId);
-  if (!initial?.submission_id || !initial.blog_migration_status) return null;
+  if (!initial?.submission_id || !initial.source_draft_id || !initial.source_session_id || !initial.blog_migration_status) return null;
   return withSubmissionSessionLease({
     base44,
     sessionId: initial.source_session_id,
@@ -144,16 +145,38 @@ export async function deliverExpressBlogMigration({
       if (!job || job.source_draft_id !== draft.id || job.source_session_id !== draft.session_id) return null;
       if (job.blog_migration_run_id) return summary(job);
       if (!manual && (!job.blog_migration_automatic || !activeStatus.has(job.blog_migration_status))) return summary(job);
-      if (job.exclusion_reason || ['excluded', 'cancelled'].includes(job.status) || expressRetryExclusion(draft)) return null;
+      if (dueAtOrBefore && (!job.blog_migration_next_at || job.blog_migration_next_at > dueAtOrBefore)) return summary(job);
+
+      const recordFailure = async (message: string, nextAt = '') => {
+        await lease.assertOwned();
+        return summary(await jobs(base44).update(job.id, {
+          blog_migration_status: nextAt ? 'retry_waiting' : 'failed',
+          blog_migration_error: message,
+          blog_migration_next_at: nextAt,
+        }));
+      };
+      if (job.exclusion_reason || ['excluded', 'cancelled'].includes(job.status)) {
+        return manual ? null : recordFailure('This submission is excluded from delivery.');
+      }
+      const held = () => manual ? null : recordFailure('The saved questionnaire is held or archived.', later(24));
+      if (expressRetryExclusion(draft)) return held();
       if (!job.delivery_accepted_at) {
         if (!manual) await jobs(base44).update(job.id, { blog_migration_next_at: later(1) });
         return { ...summary(job), error: 'The questionnaire’s content submission must be accepted before blog migration can start.' };
       }
-      const receipt = await base44.asServiceRole.entities.FormSubmission.get(job.submission_id);
-      if (expressRetryExclusion(receipt)) return null;
-      requireExpressRecoveryReceipt(receipt, parse(job.mapped_payload_json), job.raw_responses_json);
-      const settings = crawlSettings(savedMigration(receipt.raw_responses_json));
-      if (!settings || !sameSettings(settings, crawlSettings(savedMigration(job.raw_responses_json)))) return null;
+      const receipt = await getRecord(base44.asServiceRole.entities.FormSubmission, job.submission_id);
+      if (!receipt) return recordFailure('The original submission receipt is unavailable. Review the saved request in Recovery.');
+      if (expressRetryExclusion(receipt)) return held();
+      let settings;
+      try {
+        requireExpressRecoveryReceipt(receipt, parse(job.mapped_payload_json), job.raw_responses_json);
+        settings = crawlSettings(savedMigration(receipt.raw_responses_json));
+        if (!settings || !sameSettings(settings, crawlSettings(savedMigration(job.raw_responses_json)))) {
+          throw new Error('Saved blog migration settings mismatch.');
+        }
+      } catch {
+        return recordFailure('The saved submission does not match this blog migration request. Review it in Recovery.');
+      }
       const request = await frozenRequest(base44, job, receipt, draft, settings);
       await lease.assertOwned();
       const attempts = Number(job.blog_migration_attempts || 0) + 1;
@@ -167,11 +190,8 @@ export async function deliverExpressBlogMigration({
         throw error('The blog migration delivery checkpoint could not be confirmed.', 503);
       }
 
-      const fail = async (message: string, retryable: boolean) => summary(await jobs(base44).update(job.id, {
-        blog_migration_status: retryable && attempts < 8 ? 'retry_waiting' : 'failed',
-        blog_migration_error: message,
-        blog_migration_next_at: retryable && attempts < 8 ? later(Math.min(8, 2 ** (attempts - 1))) : '',
-      }));
+      const fail = (message: string, retryable: boolean) => recordFailure(message,
+        retryable && attempts < 8 ? later(Math.min(8, 2 ** (attempts - 1))) : '');
 
       const endpoint = expressBlogMigrationEndpoint(webhookUrl);
       if (!endpoint || !webhookToken) return fail('Blog crawler delivery is not configured.', true);
@@ -213,17 +233,41 @@ export async function resendExpressBlogMigration({ base44, receipt, webhookUrl, 
   return deliverExpressBlogMigration({ base44, jobId: job.id, webhookUrl, webhookToken, manual: true });
 }
 
-export async function retryDueExpressBlogMigrations({ base44, webhookUrl, webhookToken, now, limit }: {
-  base44: any; webhookUrl?: string; webhookToken?: string; now: string; limit: number;
+export async function retryDueExpressBlogMigrations({ base44, webhookUrl, webhookToken, now, limit, fetchImpl = fetch }: {
+  base44: any; webhookUrl?: string; webhookToken?: string; now: string; limit: number; fetchImpl?: typeof fetch;
 }) {
   const due = await jobs(base44).filter({
     blog_migration_automatic: true,
     blog_migration_status: { $in: Array.from(activeStatus) },
-    blog_migration_next_at: { $lte: now },
+    blog_migration_next_at: { $gt: '', $lte: now },
+    delivery_accepted_at: { $gt: '' },
+    submission_id: { $gt: '' },
+    source_draft_id: { $gt: '' },
+    source_session_id: { $gt: '' },
     stage: 'delivery',
   }, 'blog_migration_next_at', limit);
   return Promise.all(due.map(async (job: any) => {
-    try { return { id: job.id, result: await deliverExpressBlogMigration({ base44, jobId: job.id, webhookUrl, webhookToken }) }; }
-    catch { return { id: job.id, result: null }; }
+    try {
+      const result = await deliverExpressBlogMigration({ base44, jobId: job.id, webhookUrl, webhookToken, dueAtOrBefore: now, fetchImpl });
+      return { id: job.id, result };
+    } catch (failure: any) {
+      // Move unavailable records past the current sweep without clobbering a
+      // newer retry schedule or a run recorded by a concurrent delivery.
+      const missingDraft = failure?.code === 'DRAFT_ACCESS_DENIED';
+      await jobs(base44).updateMany({
+        id: job.id,
+        blog_migration_automatic: true,
+        blog_migration_status: job.blog_migration_status,
+        blog_migration_next_at: job.blog_migration_next_at,
+        blog_migration_run_id: job.blog_migration_run_id ?? null,
+      }, { $set: {
+        blog_migration_status: missingDraft ? 'failed' : 'retry_waiting',
+        blog_migration_error: missingDraft
+          ? 'The saved questionnaire draft is unavailable. Review this request in Recovery.'
+          : 'The saved request could not be verified. Delivery will be retried.',
+        blog_migration_next_at: missingDraft ? '' : later(1),
+      } }).catch(() => undefined);
+      return { id: job.id, result: null };
+    }
   }));
 }

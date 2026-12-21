@@ -14,7 +14,7 @@ import { normalizeExpressFormData as submissionResponses } from '../src/lib/expr
 import { prepareDraftPdfInput, createPdfPayloadFingerprint } from '../src/lib/adminDraftPdf.js';
 import { createQuestionnairePDF } from '../src/components/questionnaire/PDFGenerator.js';
 
-const { deliverExpressBlogMigration, expressBlogMigrationStatus } = await import('../base44/shared/expressBlogMigration.ts');
+const { deliverExpressBlogMigration, expressBlogMigrationStatus, retryDueExpressBlogMigrations } = await import('../base44/shared/expressBlogMigration.ts');
 const endpoint = 'https://crawler.test/v1/webhooks/questionnaire-blog-migration';
 const runId = '1d546c10-231a-4982-a1d5-e87bb802d1ac';
 const migration = {
@@ -150,6 +150,70 @@ test('content-only recovery does not trigger the crawler when it accepts the fir
   const state = await deliverExpressBlogMigration({ base44: h.base44, jobId: job.id, webhookUrl: endpoint, webhookToken: 'test-token',
     fetchImpl: () => assert.fail('Unexpected delivery') });
   assert.equal(state.status, 'pending');
+});
+
+test('older held and broken jobs leave room for later crawler work, with temporary failures retried', async () => {
+  const h = await createExpressRetryHarness({ raw: { ...retryAnswers(), blogMigration: migration } });
+  const original = await h.admit();
+  assert.equal((await h.run(original)).ok, true);
+  const readyJob = h.tables.ExpressSubmissionRetryJob[0];
+  const readyReceipt = h.tables.FormSubmission[0];
+  const older = new Date(Date.now() - 120_000).toISOString();
+  const now = new Date().toISOString();
+  readyJob.blog_migration_next_at = new Date(Date.now() - 60_000).toISOString();
+
+  const addOlderJob = (name, { draft = {}, receipt = {}, job = {}, missingDraft = false } = {}) => {
+    const draftId = `draft-${name}`;
+    const receiptId = `receipt-${name}`;
+    const sessionId = `retry-session-${name}`;
+    if (!missingDraft) h.tables.FormDraft.push({ ...h.draft, id: draftId, session_id: sessionId, ...draft });
+    h.tables.FormSubmission.push({ ...readyReceipt, id: receiptId, ...receipt });
+    const row = { ...readyJob, id: `job-${name}`, source_draft_id: draftId, source_session_id: sessionId,
+      submission_id: receiptId, blog_migration_next_at: older, ...job };
+    h.tables.ExpressSubmissionRetryJob.push(row);
+    return row;
+  };
+  const pendingContent = addOlderJob('content-pending', { job: { delivery_accepted_at: '' } });
+  const heldDraft = addOlderJob('held-draft', { draft: { archived_at: now } });
+  const heldReceipt = addOlderJob('held-receipt', { receipt: { active_investigation: true } });
+  const invalid = addOlderJob('invalid', { receipt: { raw_responses_json: JSON.stringify({ ...h.raw, blogMigration: { ...migration, maxBlogs: 999 } }) } });
+  const missing = addOlderJob('missing', { missingDraft: true });
+  const transient = addOlderJob('temporary');
+
+  const receipts = h.base44.asServiceRole.entities.FormSubmission;
+  const readReceipt = receipts.get;
+  let unavailable = true;
+  receipts.get = async (id) => {
+    if (unavailable && id === transient.submission_id) throw Object.assign(new Error('Store unavailable'), { status: 503 });
+    return readReceipt(id);
+  };
+  const sent = [];
+  const sweep = (time) => retryDueExpressBlogMigrations({
+    base44: h.base44, webhookUrl: endpoint, webhookToken: 'test-token', now: time, limit: 5,
+    fetchImpl: async (_url, options) => {
+      sent.push(JSON.parse(options.body).eventId);
+      return Response.json({ runId, status: 'queued' }, { status: 201 });
+    },
+  });
+
+  assert.equal((await sweep(now)).length, 5);
+  assert.deepEqual(sent, []);
+  assert.equal(pendingContent.blog_migration_status, 'pending');
+  for (const deferred of [heldDraft, heldReceipt, transient]) {
+    assert.equal(deferred.blog_migration_status, 'retry_waiting');
+    assert.ok(deferred.blog_migration_next_at > now);
+    assert.equal(deferred.blog_migration_attempts, undefined);
+  }
+  for (const failure of [invalid, missing]) {
+    assert.equal(failure.blog_migration_status, 'failed');
+    assert.equal(failure.blog_migration_next_at, '');
+  }
+  assert.equal((await sweep(now)).length, 1);
+  assert.deepEqual(sent, [`express:${readyReceipt.id}`]);
+
+  unavailable = false;
+  assert.equal((await sweep(transient.blog_migration_next_at)).length, 1);
+  assert.deepEqual(sent, [`express:${readyReceipt.id}`, `express:${transient.submission_id}`]);
 });
 
 test('unchanged linked revisions reuse the original pending event and changed settings create a new one', async () => {
