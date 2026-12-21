@@ -5,6 +5,7 @@ import OtherField from "./OtherField";
 export default function RadioQuestion({
   questionNumber,
   title,
+  titleStatus = undefined,
   hint = "",
   options,
   selected,
@@ -61,6 +62,7 @@ export default function RadioQuestion({
             <span className="text-lg font-semibold text-slate-900">
               {questionNumber}. {title}
             </span>
+            {titleStatus}
             {onInfoClick && (
               <button
                 type="button"

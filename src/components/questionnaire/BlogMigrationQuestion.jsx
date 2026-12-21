@@ -18,22 +18,25 @@ export default function BlogMigrationQuestion({ value, onChange, isOpen, onClick
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4">
-        <RadioQuestion
-          questionNumber={questionNumber}
-          title={BLOG_MIGRATION_QUESTION}
-          options={["No", "Yes"]}
-          selected={requested ? "Yes" : "No"}
-          onSelect={(option) => onChange(option === "Yes"
-            ? { requested: true, blogHomePageUrl: "", maxBlogs: DEFAULT_MAX_BLOGS, additionalBlogPages: [] }
-            : { requested: false })}
-          isOpen={isOpen}
-          onClick={onClick}
-          allowReset={false}
-          name="blog-migration-requested"
-        />
-        <QuestionValidationBadge status={error ? "needs_attention" : "complete"} compact />
-      </div>
+      <RadioQuestion
+        questionNumber={questionNumber}
+        title={BLOG_MIGRATION_QUESTION}
+        titleStatus={
+          <div className="inline-flex shrink-0" role="status">
+            <span className="sr-only">{error ? "Needs attention" : "Complete"}</span>
+            <QuestionValidationBadge status={error ? "needs_attention" : "complete"} compact />
+          </div>
+        }
+        options={["No", "Yes"]}
+        selected={requested ? "Yes" : "No"}
+        onSelect={(option) => onChange(option === "Yes"
+          ? { requested: true, blogHomePageUrl: "", maxBlogs: DEFAULT_MAX_BLOGS, additionalBlogPages: [] }
+          : { requested: false })}
+        isOpen={isOpen}
+        onClick={onClick}
+        allowReset={false}
+        name="blog-migration-requested"
+      />
       <AnimatePresence initial={false}>
         {isOpen && requested && (
           <motion.div

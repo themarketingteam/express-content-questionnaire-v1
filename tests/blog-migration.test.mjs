@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { build } from 'esbuild';
+import React from 'react';
+import * as lucideIcons from 'lucide-react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createExpressRetryHarness, retryAnswers } from './helpers/expressRetryHarness.mjs';
 import { blogMigrationHomepageWarning, normalizeBlogMigration } from '../src/lib/blogMigration.js';
 import { normalizeExpressFormData as persistedResponses } from '../src/lib/expressPersistedState.js';
@@ -28,6 +35,48 @@ test('validates URL examples, cap, categories and homepage warning', () => {
   assert.throws(() => normalizeBlogMigration({ ...migration, additionalBlogPages: [{ path: 'https://other.com/news', category: 'news' }] }));
   assert.match(blogMigrationHomepageWarning('www.example.co.uk'), /home page/);
   assert.equal(blogMigrationHomepageWarning('blog.example.com'), '');
+});
+
+test('shows a completion check beside Q13 for default No, explicit No, and valid Yes', async () => {
+  const filename = fileURLToPath(new URL('../src/components/questionnaire/BlogMigrationQuestion.jsx', import.meta.url));
+  const output = await build({ entryPoints: [filename], bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external' });
+  const module = { exports: {} };
+  const require = createRequire(filename);
+  vm.runInNewContext(output.outputFiles[0].text, {
+    module, exports: module.exports, console, process, setTimeout, clearTimeout,
+    require: (specifier) => specifier === 'lucide-react' ? lucideIcons : require(specifier),
+  });
+  const BlogMigrationQuestion = module.exports.default;
+  const renderQuestion = (value, isOpen) => {
+    let error = '';
+    try { normalizeBlogMigration(value); }
+    catch (failure) { error = failure.message; }
+    return renderToStaticMarkup(React.createElement(BlogMigrationQuestion, {
+      value, isOpen, questionNumber: 13, error, onChange() {}, onClick() {},
+    }));
+  };
+
+  for (const value of [undefined, { requested: false }, migration]) {
+    for (const isOpen of [true, false]) {
+      const html = renderQuestion(value, isOpen);
+      assert.match(html, /blog posts\?<\/span><div[^>]*role="status"><span[^>]*>Complete<\/span>/);
+      assert.equal((html.match(/lucide-circle-check\b/g) || []).length, 1);
+    }
+  }
+
+  const incomplete = [
+    { ...migration, blogHomePageUrl: '' },
+    { ...migration, maxBlogs: '801' },
+    { ...migration, additionalBlogPages: [{ path: '', category: 'news' }] },
+    { ...migration, additionalBlogPages: [{ path: '/news', category: '' }] },
+  ];
+  for (const value of incomplete) {
+    for (const isOpen of [true, false]) {
+      const html = renderQuestion(value, isOpen);
+      assert.match(html, /blog posts\?<\/span><div[^>]*role="status"><span[^>]*>Needs attention<\/span>/);
+      assert.doesNotMatch(html, /lucide-circle-check\b/);
+    }
+  }
 });
 
 test('round trips incomplete drafts and prints opted-in details without changing historical PDFs', async () => {
