@@ -16,7 +16,8 @@ export default function RadioQuestion({
   isOpen = true,
   onClick,
   allowReset = true,
-  name = undefined
+  name = undefined,
+  twoColumnOptions = false
 }) {
   const hasOtherValue = (otherValue || "").trim().length > 0;
   const hasRadioSelection = selected && selected.trim().length > 0;
@@ -103,7 +104,7 @@ export default function RadioQuestion({
             </div>
           )}
 
-          <div className="space-y-2.5">
+          <div className={twoColumnOptions ? "grid grid-cols-2 gap-3 [&>label]:justify-center" : "space-y-2.5"}>
             {options.map((option) => {
               const isSelected = selected === option;
               const dimmed = hasOtherValue;
