@@ -99,6 +99,43 @@ test('round trips incomplete drafts and prints opted-in details without changing
   assert.notEqual(await createPdfPayloadFingerprint(prepared), await createPdfPayloadFingerprint(historical));
 });
 
+test('the public Express delivery handler starts a configured crawl only after the usual delivery is accepted', async () => {
+  for (const blogMigration of [{ requested: false }, migration]) {
+    const h = await createExpressRetryHarness({ raw: { ...retryAnswers(), blogMigration } });
+    const submit = await h.handler('submitExpressQuestionnaireFallback');
+    const transport = { draftId: h.draft.id, draftAccessKey: h.key };
+    assert.equal((await submit({ ...transport, questionnaireSessionId: h.draft.session_id,
+      rawResponses: h.raw, transformedPayload: h.payload })).status, 200);
+    const scheduled = [];
+    const requests = [];
+    const send = await h.handler('sendExpressToZapier', {
+      readBlogMigrationWebhookSecrets: () => ({ webhookUrl: endpoint, webhookToken: 'express-test-secret' }),
+      waitUntil: (promise) => scheduled.push(promise),
+      deliverExpressBlogMigration: (args) => deliverExpressBlogMigration({ ...args,
+        fetchImpl: async (url, options) => {
+          assert.equal(h.effects.fetches.length, 1);
+          assert.ok(h.tables.ExpressSubmissionRetryJob[0].delivery_accepted_at);
+          requests.push({ url: String(url), options });
+          return Response.json({ runId }, { status: 201 });
+        } }),
+    });
+    assert.equal((await send({ ...transport, payload: h.payload })).status, 200);
+    await Promise.all(scheduled);
+    assert.equal(h.effects.fetches.length, 1);
+    assert.deepEqual(JSON.parse(h.effects.fetches[0].body), {
+      metadata: { ...h.payload.metadata, business_domain: h.payload.metadata.businessDomain },
+      userdata: h.payload.userdata,
+    });
+    assert.equal(requests.length, blogMigration.requested ? 1 : 0);
+    if (blogMigration.requested) {
+      assert.equal(requests[0].url, endpoint);
+      assert.equal(new Headers(requests[0].options.headers).get('authorization'), 'Bearer express-test-secret');
+      assert.equal(JSON.parse(requests[0].options.body).websiteTier, 'Express');
+      assert.equal(h.tables.ExpressSubmissionRetryJob[0].blog_migration_run_id, runId);
+    }
+  }
+});
+
 test('queues only after Express acceptance and preserves one event through timeout and resend', async () => {
   const h = await createExpressRetryHarness({ raw: { ...retryAnswers(), blogMigration: migration } });
   const job = await h.admit();

@@ -98,7 +98,7 @@ export async function createExpressRetryHarness({ raw = retryAnswers(), identity
   const lease = { token: 'controlled-test-lease', assertOwned: async () => {}, update: async (values) => entities.FormDraft.update(draft.id, values) };
   const admit = (options = {}) => retry.prepareExpressRetryJob({ base44, draft: clone(draft), lease, rawResponses: raw, payload, now: '2026-11-23T21:33:00.000Z', ...options });
   const run = (job, now = '2026-11-23T23:00:00.000Z', options = {}) => retry.processExpressRetryJob({ base44, jobId: job.id, now, webhookUrl: 'https://mock-webhook.invalid', fetchImpl: mockFetch, ...options });
-  const handler = async (name) => {
+  const handler = async (name, overrides = {}) => {
     const source = await fs.readFile(new URL(`../../base44/functions/${name}/entry.ts`, import.meta.url), 'utf8');
     let code = source.replace(/^import[\s\S]*?;\n/gm, '').replace(/export default async function\s*\(/, 'const handler = async function (').replace(/^export /gm, '');
     code = stripTypeScriptTypes(code);
@@ -109,7 +109,8 @@ export async function createExpressRetryHarness({ raw = retryAnswers(), identity
       createClientFromRequest: () => base44, secrets: { get: () => 'controlled-recovery-secret' },
       authorizeRecoveryRequest: async () => ({ authorized: role === 'admin', mode: 'admin', error: 'Administrator required' }),
       createIdentityFingerprint: async () => 'unchanged-identity-snapshot',
-      Deno: { env: { get: () => 'https://mock-webhook.invalid' }, serve: (value) => { context.loadedHandler = value; } } };
+      Deno: { env: { get: () => 'https://mock-webhook.invalid' }, serve: (value) => { context.loadedHandler = value; } },
+      ...overrides };
     vm.runInNewContext(`${code}\nif(typeof handler==='function') globalThis.loadedHandler=handler;`, context);
     return async (body = {}) => {
       const response = await context.loadedHandler(new Request(`https://mock.invalid/${name}`, { method: 'POST', body: JSON.stringify(body) }));
