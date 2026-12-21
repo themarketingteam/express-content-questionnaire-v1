@@ -1,4 +1,5 @@
 import { expressBlogMigrationEndpoint, expressBlogMigrationStatus, resendExpressBlogMigration } from '../../shared/expressBlogMigration.ts';
+import { readBlogMigrationWebhookSecrets } from '../../shared/blogMigrationWebhookSecrets.ts';
 import { normalizeStoredOrganizedRecord } from '../../shared/pageOrganizerContract.js';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { secrets } from 'base44:runtime';
@@ -718,16 +719,13 @@ Deno.serve(async (req) => {
         const submissionId = String(body.submissionId);
         const receipt = await base44.asServiceRole.entities.FormSubmission.get(submissionId).catch(() => null);
         if (!receipt) return json({ success: false, error: 'Submission not found.' }, 404);
-        const webhookUrl = Deno.env.get('BLOG_MIGRATION_WEBHOOK_URL')?.trim();
+        const webhook = readBlogMigrationWebhookSecrets();
         const sending = body.action === 'resendBlogMigration';
         const migration = sending
-          ? await resendExpressBlogMigration({
-            base44, receipt, webhookUrl,
-            webhookToken: Deno.env.get('BLOG_MIGRATION_WEBHOOK_TOKEN')?.trim(),
-          })
+          ? await resendExpressBlogMigration({ base44, receipt, ...webhook })
           : await expressBlogMigrationStatus(base44, receipt);
         if (sending && !migration) return json({ success: false, error: 'This submission has no eligible saved blog migration request.' }, 409);
-        const endpoint = expressBlogMigrationEndpoint(webhookUrl);
+        const endpoint = expressBlogMigrationEndpoint(webhook.webhookUrl);
         const runUrl = migration?.runId && endpoint
           ? new URL('/admin/runs/' + encodeURIComponent(migration.runId), endpoint).href : '';
         return json({ success: true, blogMigration: migration ? { ...migration, submissionId, runUrl } : null });

@@ -1,5 +1,6 @@
 import { waitUntil } from 'base44:runtime';
 import { deliverExpressBlogMigration } from '../../shared/expressBlogMigration.ts';
+import { readBlogMigrationWebhookSecrets } from '../../shared/blogMigrationWebhookSecrets.ts';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { withSubmissionSessionLease } from '../../shared/submissionCoordinator.ts';
 import { inspectExpressSubmissionIntegrity } from '../../shared/expressSubmissionIntegrity.js';
@@ -64,8 +65,7 @@ export default async function (req: Request): Promise<Response> {
       try {
         waitUntil(deliverExpressBlogMigration({
           base44, jobId: migrationJobId,
-          webhookUrl: Deno.env.get('BLOG_MIGRATION_WEBHOOK_URL')?.trim(),
-          webhookToken: Deno.env.get('BLOG_MIGRATION_WEBHOOK_TOKEN')?.trim(),
+          ...readBlogMigrationWebhookSecrets(),
         }).catch(() => undefined));
       } catch { /* The hourly reconciliation still owns the durable pending request. */ }
     }

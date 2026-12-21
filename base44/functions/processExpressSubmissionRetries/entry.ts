@@ -1,4 +1,5 @@
 import { retryDueExpressBlogMigrations } from '../../shared/expressBlogMigration.ts';
+import { readBlogMigrationWebhookSecrets } from '../../shared/blogMigrationWebhookSecrets.ts';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { withSubmissionSessionLease } from '../../shared/submissionCoordinator.ts';
 import { EXPRESS_RETRY_VERSION, expressRetryExclusion, isExpressRetryDue } from '../../shared/expressSubmissionRetryPolicy.ts';
@@ -133,8 +134,7 @@ export default async function (req: Request): Promise<Response> {
     }
     const blogMigrations = await retryDueExpressBlogMigrations({
       base44, now, limit: Math.min(limit, 10),
-      webhookUrl: Deno.env.get('BLOG_MIGRATION_WEBHOOK_URL')?.trim(),
-      webhookToken: Deno.env.get('BLOG_MIGRATION_WEBHOOK_TOKEN')?.trim(),
+      ...readBlogMigrationWebhookSecrets(),
     }).catch(() => null);
     return json({ ok: true, dryRun: false, reconciled, results, blogMigrations, nextCursor: inventory.hasMore ? { draft: 0, intake: 0, receipt: 0 } : null, hasMore: inventory.hasMore, ranAt: now });
   } catch {
