@@ -1,3 +1,4 @@
+import { expressBlogMigrationAdmission } from './expressBlogMigration.ts';
 import { withSubmissionSessionLease } from './submissionCoordinator.ts';
 import { createQuestionnaireVersion } from './questionnaireVersions.ts';
 import { inspectExpressSubmissionIntegrity, requireExpressRecoveryReceipt } from './expressSubmissionIntegrity.js';
@@ -106,6 +107,7 @@ export function buildExpressRetryWirePayload(payload: any) {
 export async function prepareExpressRetryJob({ base44, draft, lease, rawResponses = undefined, payload = undefined, intakeId = '', versionId = '', failure = null, admissionKind = 'server_fallback', trustedManual = false, reviewReason = '', now = undefined }: any) {
   await lease.assertOwned();
   const raw = rawResponses === undefined ? parse(draft.responses_json) : parse(rawResponses);
+  const blogMigration = expressBlogMigrationAdmission(raw, admissionKind);
   const mapped = payload === undefined ? parse(draft.mapped_payload_json) : parse(payload);
   const timestamp = clock(now);
   const meta = mapped?.metadata || parse(draft.metadata_json) || {};
@@ -147,6 +149,7 @@ export async function prepareExpressRetryJob({ base44, draft, lease, rawResponse
   const intentSequence = status === 'queued' && admissionKind === 'explicit_submit_intent'
     ? Math.max(0, ...earlier.map((job) => Number.isSafeInteger(job.intent_sequence) ? job.intent_sequence : 0)) + 1 : 0;
   const record = {
+    ...blogMigration,
     job_key: jobKey, source_draft_id: String(draft.id), source_intake_id: intakeId,
     source_session_id: String(draft.session_id), source_version_id: versionId,
     submission_attempt_id: String(meta.submit_attempt_id || ''), submission_id: '',
@@ -264,7 +267,7 @@ async function verifySource(job: any, draft: any, base44: any) {
   }
 }
 
-export async function deliverExpressRetryJob({ base44, job, draft, lease, webhookUrl, fetchImpl = fetch, force = false, now = undefined, attemptCounted = false, allowEarlyRetry = false }: any): Promise<any> {
+export async function deliverExpressRetryJob({ base44, job, draft, lease, webhookUrl, fetchImpl = fetch, force = false, now = undefined, attemptCounted = false, allowEarlyRetry = false, allowAutomaticBlogMigration = true }: any): Promise<any> {
   job = await jobs(base44).get(job.id);
   job = await fenceSupersededIntent(base44, job, lease, now);
   const timestamp = clock(now);
@@ -330,7 +333,8 @@ export async function deliverExpressRetryJob({ base44, job, draft, lease, webhoo
   // its acknowledgment, processing remains ambiguous and the worker holds it.
   try {
     job = await updateJob(base44, job, { status: 'succeeded', stage: 'delivery', delivery_accepted_at: job.delivery_accepted_at || timestamp,
-      delivery_http_status: response.status, next_retry_at: '', automatic_enabled: false, last_error_json: '', idempotency_lock_token: '', idempotency_lock_expires_at: '' }, now);
+      delivery_http_status: response.status, next_retry_at: '', automatic_enabled: false, last_error_json: '',
+      ...(!previouslyAccepted && !allowAutomaticBlogMigration && job.blog_migration_automatic ? { blog_migration_automatic: false } : {}), idempotency_lock_token: '', idempotency_lock_expires_at: '' }, now);
   } catch {
     try { job = await jobs(base44).get(job.id); if (!job.delivery_accepted_at) job = await recordExpressRetryFailure({ base44, job, failure: error('DELIVERY_ACK_UNKNOWN', 'Delivery was accepted, but its saved acknowledgment could not be confirmed.', 503), ambiguous: true, now }); } catch { /* A retained processing attempt is reconciled as unknown, never resent. */ }
     return { ok: false, unknown: true, job, error: 'Delivery acceptance could not be durably confirmed.' };
@@ -388,7 +392,7 @@ export async function processExpressRetryJobLocked({ base44, job, draft, lease, 
       if (!version?.id) throw error('RETRY_HISTORY_UNVERIFIED', 'Submission history was not confirmed.', 503);
       draft = await lease.update({ ...frozenAnswers, status: 'submitted', final_submission_id: receipt.id, submitted_at: timestamp, last_materialized_version_id: version.id });
     }
-    return await deliverExpressRetryJob({ base44, job, draft, lease, webhookUrl, fetchImpl, force, now, attemptCounted: !matches[0], allowEarlyRetry: !automatic });
+    return await deliverExpressRetryJob({ base44, job, draft, lease, webhookUrl, fetchImpl, force, now, attemptCounted: !matches[0], allowEarlyRetry: !automatic, allowAutomaticBlogMigration: automatic });
   } catch (failure) {
     job = await recordExpressRetryFailure({ base44, job, failure, now });
     return { ok: false, job, error: expressRetryError(failure).message };

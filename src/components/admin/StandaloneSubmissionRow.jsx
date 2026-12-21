@@ -1,6 +1,11 @@
 import React, { useCallback, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { base44 } from "@/api/base44Client";
+import BlogMigrationRecoveryActions from "@/components/admin/BlogMigrationRecoveryActions";
+import { copyTextToClipboard } from "@/lib/clipboard";
+import { buildDraftIdentityHash } from "@/lib/questionnaireDraftIdentity";
+import { EXPRESS_QUESTIONNAIRE_URL } from "@/lib/app-params";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,8 +42,50 @@ export default function StandaloneSubmissionRow({ submission: summary, onLoadDet
   const [full, setFull] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [working, setWorking] = useState(false);
   const record = full || summary;
   const snapshot = safeSubmissionSnapshot(record);
+  const raw = parse(record.raw_responses_json);
+  const mapped = parse(record.transformed_payload_json);
+  const canResend = Boolean(raw && mapped?.metadata && mapped?.userdata);
+
+  const resendQuestionnaire = async () => {
+    setWorking(true);
+    try {
+      const response = await base44.functions.invoke("retryQuestionnaireIntakeSubmission", {
+        submissionId: record.id, forceRetry: true, recoveryGrant,
+      });
+      const data = response?.data || response;
+      if (!data?.success) throw new Error(data?.error || "Questionnaire could not be resent.");
+      toast.success("Questionnaire resent.");
+      await load();
+    } catch (resendError) {
+      toast.error(getBackendErrorMessage(resendError, "Questionnaire could not be resent."));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const createEditableCopy = async () => {
+    setWorking(true);
+    try {
+      const response = await base44.functions.invoke("draftRecoveryData", {
+        action: "create_version_copy", recordType: "submission", recordId: record.id,
+        versionId: "submission:" + record.id, recoveryGrant,
+      });
+      const data = response?.data || response;
+      if (!data?.success || !data.sessionId || !data.accessKey) throw new Error(data?.error || "An editable copy could not be created.");
+      const url = new URL(EXPRESS_QUESTIONNAIRE_URL);
+      url.hash = buildDraftIdentityHash("", { sessionId: data.sessionId, accessKey: data.accessKey });
+      await copyTextToClipboard(url.toString());
+      toast.success("Editable recovery copy link copied.");
+      await onRefresh?.();
+    } catch (copyError) {
+      toast.error(getBackendErrorMessage(copyError, "An editable copy could not be created."));
+    } finally {
+      setWorking(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -94,9 +141,17 @@ export default function StandaloneSubmissionRow({ submission: summary, onLoadDet
                   <p className="brand-action-label">Actions</p>
                   <div className="brand-action-buttons">
                     <Button size="sm" variant="outline" className="brand-button-secondary" onClick={() => { navigator.clipboard.writeText(JSON.stringify(snapshot.payload, null, 2)); toast.success("Submission payload copied"); }}><Copy className="w-3.5 h-3.5" /> Copy Available Payload</Button>
+                    <Button size="sm" variant="outline" disabled={!canResend || working} onClick={resendQuestionnaire}
+                      title={canResend ? undefined : "The original submission payload is unavailable."}>Resend Questionnaire</Button>
+                    {(raw || record.linked_draft_id) && (
+                      <Button size="sm" variant="outline" disabled={working} onClick={createEditableCopy}>Create Editable Copy</Button>
+                    )}
                     <ClientDataDeletionDialog recordType="submission" record={record} recoveryGrant={recoveryGrant} onDeleted={onRefresh} />
                   </div>
                 </div>
+                {!canResend && <p className="text-sm text-slate-600">Resending requires the original submission payload. Create an editable copy when retained answers are available.</p>}
+                <BlogMigrationRecoveryActions submissionId={record.id} recoveryGrant={recoveryGrant} disabled={working}
+                  onResendQuestionnaire={canResend ? resendQuestionnaire : undefined} />
                 <div className="brand-json-panel"><div className="brand-json-panel__header"><p>Available Submission Payload</p><span>{snapshot.source}</span></div><pre>{JSON.stringify(snapshot.payload, null, 2)}</pre></div>
               </> : null}
         </div>

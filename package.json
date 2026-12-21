@@ -92,6 +92,7 @@
     "tailwind-merge": "^3.0.2",
     "tailwindcss-animate": "^1.0.7",
     "three": "^0.171.0",
+    "tldts": "7.6.10",
     "vaul": "^1.1.2"
   },
   "devDependencies": {

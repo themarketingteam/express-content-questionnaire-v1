@@ -46,6 +46,6 @@ export default async function (req: Request): Promise<Response> {
     return json({ success: true, captured: true, automaticRetry: expressRetrySummary(job) });
   } catch (failure: any) {
     const status = failure?.code === 'DRAFT_ACCESS_DENIED' ? 403 : failure?.status || 503;
-    return json({ success: false, code: failure?.code || 'SUBMISSION_INTENT_UNCONFIRMED', error: 'The submission recovery intent could not be confirmed. Your browser answers are retained.' }, status);
+    return json({ success: false, code: failure?.code || 'SUBMISSION_INTENT_UNCONFIRMED', error: failure?.code === 'INVALID_BLOG_MIGRATION' ? failure.message : 'The submission recovery intent could not be confirmed. Your browser answers are retained.' }, status);
   }
 }

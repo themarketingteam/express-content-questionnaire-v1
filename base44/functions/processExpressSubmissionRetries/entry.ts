@@ -1,3 +1,4 @@
+import { retryDueExpressBlogMigrations } from '../../shared/expressBlogMigration.ts';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { withSubmissionSessionLease } from '../../shared/submissionCoordinator.ts';
 import { EXPRESS_RETRY_VERSION, expressRetryExclusion, isExpressRetryDue } from '../../shared/expressSubmissionRetryPolicy.ts';
@@ -130,7 +131,12 @@ export default async function (req: Request): Promise<Response> {
         results.push({ id: job.id, ok: result.ok, job: expressRetrySummary(result.job) });
       } catch (failure: any) { results.push({ id: job.id, ok: false, reason: String(failure?.code || 'retry_unavailable') }); }
     }
-    return json({ ok: true, dryRun: false, reconciled, results, nextCursor: inventory.hasMore ? { draft: 0, intake: 0, receipt: 0 } : null, hasMore: inventory.hasMore, ranAt: now });
+    const blogMigrations = await retryDueExpressBlogMigrations({
+      base44, now, limit: Math.min(limit, 10),
+      webhookUrl: Deno.env.get('BLOG_MIGRATION_WEBHOOK_URL')?.trim(),
+      webhookToken: Deno.env.get('BLOG_MIGRATION_WEBHOOK_TOKEN')?.trim(),
+    }).catch(() => null);
+    return json({ ok: true, dryRun: false, reconciled, results, blogMigrations, nextCursor: inventory.hasMore ? { draft: 0, intake: 0, receipt: 0 } : null, hasMore: inventory.hasMore, ranAt: now });
   } catch {
     return json({ ok: false, error: 'The automatic retry queue could not be read. No unverified payload was delivered.' }, 503);
   }

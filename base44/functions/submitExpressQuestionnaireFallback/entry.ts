@@ -858,6 +858,9 @@ Deno.serve(async (req) => {
 
   } catch (error) {
     const coordinationError = error as { code?: string; status?: number; message?: string };
+    if (coordinationError.code === 'INVALID_BLOG_MIGRATION') {
+      return Response.json({ success: false, received: false, code: coordinationError.code, error: { message: coordinationError.message } }, { status: 422, headers: corsHeaders });
+    }
     if (['DRAFT_LEASE_LOST', 'DRAFT_WRITE_UNVERIFIED', 'DRAFT_SNAPSHOT_INVALID', 'DRAFT_ACCESS_DENIED', 'AMBIGUOUS_DRAFT_SESSION', 'RETRY_INTENT_NOT_CURRENT'].includes(coordinationError.code || '')) {
       return Response.json({ success: false, received: false, code: coordinationError.code, error: { message: coordinationError.message } }, { status: coordinationError.code === 'DRAFT_ACCESS_DENIED' ? 403 : 409, headers: corsHeaders });
     }

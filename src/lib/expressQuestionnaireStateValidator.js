@@ -31,6 +31,7 @@ const KNOWN_RESPONSE_FIELDS = [
   "clientOutcomes",
   "clientOutcomesOther",
   "idealClient",
+  "blogMigration",
 ];
 
 /**

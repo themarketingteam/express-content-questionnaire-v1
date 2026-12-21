@@ -92,13 +92,13 @@ test("draft PDF and recovery actions remain inside each expanded record", async 
   const recordEndIndex = page.indexOf("</article>", expandedPanelIndex);
   const actionsIndex = page.indexOf(">Actions</p>", expandedPanelIndex);
   const editDraftIndex = page.indexOf("Edit Draft", actionsIndex);
-  const retryIndex = page.indexOf("Retry Submission", actionsIndex);
+  const retryIndex = page.indexOf("Resend Questionnaire", actionsIndex);
   const payloadEditorIndex = page.indexOf("<PayloadEditor", actionsIndex);
 
   assert.ok(expandedPanelIndex >= 0, "expanded record panel is present");
   assert.ok(pdfManagerIndex > expandedPanelIndex, "PDF controls render only after a record is expanded");
   assert.ok(pdfManagerIndex < recordEndIndex, "PDF controls remain inside the expanded record");
-  assert.match(page, /^\s+Retry Submission$/m);
+  assert.match(page, /^\s+Resend Questionnaire$/m);
   assert.match(page, /^\s+Diagnose$/m);
   assert.match(page, /^\s+Repair Only$/m);
   assert.match(page, /^\s+Repair \+ Retry$/m);
@@ -112,7 +112,7 @@ test("draft PDF and recovery actions remain inside each expanded record", async 
   assert.doesNotMatch(page, /^\s+<Copy[^\n]+\/> Copy Raw Draft Data$/m);
   assert.ok(actionsIndex >= 0, "Actions section is present");
   assert.ok(editDraftIndex > actionsIndex, "Edit Draft renders inside Actions");
-  assert.ok(editDraftIndex < retryIndex, "Edit Draft renders left of Retry Submission");
+  assert.ok(editDraftIndex < retryIndex, "Edit Draft renders left of Resend Questionnaire");
   assert.ok(payloadEditorIndex > retryIndex, "the controlled editor panel remains in the Actions section");
   assert.doesNotMatch(page, /Manual Payload Editor/);
   assert.doesNotMatch(payloadEditor, /Manual Payload Editor/);

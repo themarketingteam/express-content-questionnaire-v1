@@ -1,3 +1,4 @@
+import { readBlogMigrationDraft } from "./blogMigration.js";
 import { organizedPayloadRecordFields } from '../../base44/shared/pageOrganizerContract.js';
 import { normalizeExpressPageOrganizerFormData, expressPageOrganizerFields, projectExpressPageOrganizerPayload } from './expressPageOrganizer.js';
 /**
@@ -100,6 +101,7 @@ export function normalizeExpressFormData(formData) {
     clientOutcomes: ensureArray(fd.clientOutcomes),
     clientOutcomesOther: ensureString(fd.clientOutcomesOther, ""),
     idealClient: ensureString(fd.idealClient, ""),
+    ...(Object.hasOwn(fd, "blogMigration") ? { blogMigration: readBlogMigrationDraft(fd.blogMigration) } : {}),
     ...expressPageOrganizerFields(fd)
   });
 }

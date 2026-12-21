@@ -895,7 +895,7 @@ Deno.serve(async (req) => {
 
     repairRetryJob = await attachExpressRetryReceipt({ base44, job: repairRetryJob, receipt: createdSubmission });
     const delivery = await deliverExpressRetryJob({ base44, job: repairRetryJob, draft: coordinatorDraft, lease,
-      webhookUrl: Deno.env.get('EXPRESS_ZAPIER_WEBHOOK_URL')?.trim(), fetchImpl: fetch, allowEarlyRetry: true });
+      webhookUrl: Deno.env.get('EXPRESS_ZAPIER_WEBHOOK_URL')?.trim(), fetchImpl: fetch, allowEarlyRetry: true, allowAutomaticBlogMigration: false });
     const zapierOk = delivery.ok;
     const zapierError = delivery.error || null;
 

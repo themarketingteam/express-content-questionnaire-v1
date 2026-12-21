@@ -1,3 +1,4 @@
+import { expressBlogMigrationEndpoint, expressBlogMigrationStatus, resendExpressBlogMigration } from '../../shared/expressBlogMigration.ts';
 import { normalizeStoredOrganizedRecord } from '../../shared/pageOrganizerContract.js';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { secrets } from 'base44:runtime';
@@ -709,6 +710,29 @@ Deno.serve(async (req) => {
     }
 
     switch (body.action) {
+      case 'getBlogMigrationStatus':
+      case 'resendBlogMigration': {
+        if (!isNonEmptyString(body.submissionId, 200)) {
+          return json({ success: false, error: 'A submission ID is required.' }, 400);
+        }
+        const submissionId = String(body.submissionId);
+        const receipt = await base44.asServiceRole.entities.FormSubmission.get(submissionId).catch(() => null);
+        if (!receipt) return json({ success: false, error: 'Submission not found.' }, 404);
+        const webhookUrl = Deno.env.get('BLOG_MIGRATION_WEBHOOK_URL')?.trim();
+        const sending = body.action === 'resendBlogMigration';
+        const migration = sending
+          ? await resendExpressBlogMigration({
+            base44, receipt, webhookUrl,
+            webhookToken: Deno.env.get('BLOG_MIGRATION_WEBHOOK_TOKEN')?.trim(),
+          })
+          : await expressBlogMigrationStatus(base44, receipt);
+        if (sending && !migration) return json({ success: false, error: 'This submission has no eligible saved blog migration request.' }, 409);
+        const endpoint = expressBlogMigrationEndpoint(webhookUrl);
+        const runUrl = migration?.runId && endpoint
+          ? new URL('/admin/runs/' + encodeURIComponent(migration.runId), endpoint).href : '';
+        return json({ success: true, blogMigration: migration ? { ...migration, submissionId, runUrl } : null });
+      }
+
       case 'list_versions':
       case 'listVersions': {
         if (!isNonEmptyString(body.recordId || body.draftId, 200)) {
@@ -764,10 +788,33 @@ Deno.serve(async (req) => {
         if (!isNonEmptyString(body.recordId || body.draftId, 200) || !isNonEmptyString(body.versionId, 300)) {
           return json({ success: false, error: 'recordId and versionId are required.' }, 400);
         }
-        const rootDraft = await base44.asServiceRole.entities.FormDraft.get(String(body.recordId || body.draftId)).catch(() => null);
+        const recordId = String(body.recordId || body.draftId);
+        const standalone = body.recordType === 'submission'
+          ? await base44.asServiceRole.entities.FormSubmission.get(recordId).catch(() => null)
+          : null;
+        if (body.recordType === 'submission' && (!standalone || body.versionId !== `submission:${recordId}`)) {
+          return json({ success: false, error: 'Submission version not found.' }, 404);
+        }
+        const rootDraft = standalone
+          ? { id: String(standalone.linked_draft_id || ''), session_id: String(standalone.questionnaire_session_id || '') }
+          : await base44.asServiceRole.entities.FormDraft.get(recordId).catch(() => null);
         if (!rootDraft) return json({ success: false, error: 'Draft not found.' }, 404);
-        let resolved = await resolveVersion(base44, rootDraft, body.versionId);
+        let resolved = standalone ? {
+          summary: {
+            id: `submission:${recordId}`,
+            draftId: rootDraft.id,
+            type: 'final_submission',
+            sessionId: rootDraft.session_id,
+            rawAvailable: Object.keys(parseObject(standalone.raw_responses_json)).length > 0,
+          },
+          draft: submissionAsDraft(standalone, rootDraft),
+          submission: standalone,
+        } : await resolveVersion(base44, rootDraft, body.versionId);
         if (!resolved) return json({ success: false, error: 'Questionnaire version not found for this client.' }, 404);
+
+        if (resolved.summary.type === 'final_submission' && !resolved.summary.rawAvailable && !rootDraft.id) {
+          return json({ success: false, error: 'This submission has no retained raw answers or linked draft to copy.' }, 409);
+        }
 
         if (resolved.summary.type === 'final_submission' && !resolved.summary.rawAvailable) {
           const catalog = await buildVersionCatalog(base44, rootDraft, 'all');
@@ -840,7 +887,7 @@ Deno.serve(async (req) => {
             draft: copy,
             previous: null,
             versionType: 'recovery_copy',
-            sourceRecordId: String(resolved.summary.draftId || rootDraft.id),
+            sourceRecordId: String(resolved.summary.draftId || rootDraft.id || recordId),
             sourceVersionId: String(resolved.summary.id),
             capturedAt: now,
             versionKey: `${copy.id}:recovery-copy:${resolved.summary.id}`,

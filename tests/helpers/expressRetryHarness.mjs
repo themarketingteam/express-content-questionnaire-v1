@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
-import { stripTypeScriptTypes } from 'node:module';
-import * as retry from '../../base44/shared/expressSubmissionRetry.ts';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import * as policy from '../../base44/shared/expressSubmissionRetryPolicy.ts';
 import { withSubmissionSessionLease } from '../../base44/shared/submissionCoordinator.ts';
 import { inspectExpressSubmissionIntegrity, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt } from '../../base44/shared/expressSubmissionIntegrity.js';
@@ -11,6 +10,16 @@ import { createQuestionnaireVersion } from '../../base44/shared/questionnaireVer
 import { withEntityLease } from '../../base44/shared/entityLease.ts';
 import { payloadFromStoredExpressSubmission } from '../../base44/shared/expressSubmissionIntegrity.js';
 import { buildExpressSubmissionPayload, getInitialExpressFormData } from '../../src/lib/expressQuestionnairePayload.js';
+
+// Base44's Deno backend resolves explicit npm package versions. Its Node test
+// harness uses the same pinned package through the local npm installation.
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier === 'npm:tldts@7.6.10' ? 'tldts' : specifier, context);
+  },
+});
+const retry = await import('../../base44/shared/expressSubmissionRetry.ts');
+const blogMigration = await import('../../base44/shared/expressBlogMigration.ts');
 
 const clone = (value) => value === undefined ? undefined : structuredClone(value);
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -93,7 +102,8 @@ export async function createExpressRetryHarness({ raw = retryAnswers(), identity
     const source = await fs.readFile(new URL(`../../base44/functions/${name}/entry.ts`, import.meta.url), 'utf8');
     let code = source.replace(/^import[\s\S]*?;\n/gm, '').replace(/export default async function\s*\(/, 'const handler = async function (').replace(/^export /gm, '');
     code = stripTypeScriptTypes(code);
-    const context = { ...retry, ...policy, ...organizer, withSubmissionSessionLease, withEntityLease, inspectExpressSubmissionIntegrity, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt, validateExpressOrganizerLimits, createQuestionnaireVersion, payloadFromStoredExpressSubmission, safeRecoveryLog() {},
+    const context = { ...retry, ...policy, ...organizer, ...blogMigration, waitUntil: () => {},
+      prepareExpressRetryJob: (args) => retry.prepareExpressRetryJob({ now: '2026-11-23T21:33:00.000Z', ...args }), withSubmissionSessionLease, withEntityLease, inspectExpressSubmissionIntegrity, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt, validateExpressOrganizerLimits, createQuestionnaireVersion, payloadFromStoredExpressSubmission, safeRecoveryLog() {},
       Response, Request, TextEncoder, URL, crypto, console, AbortSignal, Date, fetch: mockFetch,
       createClientFromRequest: () => base44, secrets: { get: () => 'controlled-recovery-secret' },
       authorizeRecoveryRequest: async () => ({ authorized: role === 'admin', mode: 'admin', error: 'Administrator required' }),

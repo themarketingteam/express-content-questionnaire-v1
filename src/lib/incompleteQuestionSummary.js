@@ -26,12 +26,13 @@ export const EXPRESS_QUESTION_LABELS = {
   "9": "Typical client size",
   "10": "Client challenges",
   "11": "Desired client outcomes",
-  "12": "Ideal client"
+  "12": "Ideal client",
+  "13": "Blog migration"
 };
 
 /**
  * Get human-readable label for a question
- * @param {string} questionId - Question ID (1-12)
+ * @param {string} questionId - Question ID (1-13)
  * @returns {string} Human-readable label
  */
 export function getQuestionSummaryLabel(questionId) {
@@ -63,8 +64,8 @@ export function buildIncompleteQuestionSummary({
   const allItems = [];
   let completeCount = 0;
 
-  // Process all 12 questions
-  for (let questionId = 1; questionId <= 12; questionId++) {
+  // Process all 13 questions
+  for (let questionId = 1; questionId <= 13; questionId++) {
     const qId = String(questionId);
     const label = getQuestionSummaryLabel(qId);
     const isComplete = isQuestionComplete(questionId);
@@ -218,7 +219,7 @@ export function buildIncompleteQuestionSummary({
 
   return {
     completeCount,
-    totalCount: 12,
+    totalCount: 13,
     incompleteItems,
     attentionItems,
     validationItems,

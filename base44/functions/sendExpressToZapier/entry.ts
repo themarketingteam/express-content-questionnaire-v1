@@ -1,3 +1,5 @@
+import { waitUntil } from 'base44:runtime';
+import { deliverExpressBlogMigration } from '../../shared/expressBlogMigration.ts';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { withSubmissionSessionLease } from '../../shared/submissionCoordinator.ts';
 import { inspectExpressSubmissionIntegrity } from '../../shared/expressSubmissionIntegrity.js';
@@ -37,7 +39,8 @@ export default async function (req: Request): Promise<Response> {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body.draftAccessKey));
       authority = { draftId: body.draftId, accessKeyHash: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('') };
     }
-    return await withSubmissionSessionLease({ base44, sessionId: job.source_session_id, authority,
+    let migrationJobId = "";
+    const response = await withSubmissionSessionLease({ base44, sessionId: job.source_session_id, authority,
       purpose: `express-initial-delivery:${job.id}`, operation: async (draft, lease) => {
         let current = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.get(job.id);
         if (!authorizedTransport && (Number(current.attempt_count || 0) !== 0 || current.delivery_started_at || current.first_failed_at || !['queued', 'submitted'].includes(current.status))) {
@@ -53,9 +56,20 @@ export default async function (req: Request): Promise<Response> {
           current = await attachExpressRetryReceipt({ base44, job: current, receipt: receipts[0] });
         }
         const result = await deliverExpressRetryJob({ base44, job: current, draft, lease, webhookUrl: Deno.env.get('EXPRESS_ZAPIER_WEBHOOK_URL')?.trim(), fetchImpl: fetch });
+        if (result.ok && result.job?.blog_migration_automatic) migrationJobId = result.job.id;
         return json({ success: result.ok, alreadyDelivered: Boolean(result.alreadyDelivered), automaticRetry: expressRetrySummary(result.job),
           ...(result.ok ? { message: 'Express delivery was durably confirmed.' } : { error: result.error || 'Delivery is held for review.', code: result.unknown ? 'DELIVERY_OUTCOME_UNKNOWN' : 'EXPRESS_DELIVERY_PENDING' }) }, result.ok ? 200 : result.unknown ? 504 : result.held ? 409 : 502);
       } });
+    if (migrationJobId) {
+      try {
+        waitUntil(deliverExpressBlogMigration({
+          base44, jobId: migrationJobId,
+          webhookUrl: Deno.env.get('BLOG_MIGRATION_WEBHOOK_URL')?.trim(),
+          webhookToken: Deno.env.get('BLOG_MIGRATION_WEBHOOK_TOKEN')?.trim(),
+        }).catch(() => undefined));
+      } catch { /* The hourly reconciliation still owns the durable pending request. */ }
+    }
+    return response;
   } catch (failure: any) {
     return json({ success: false, code: failure?.code || 'EXPRESS_DELIVERY_UNAVAILABLE', error: 'Express delivery could not be confirmed. The saved submission remains recoverable.' }, failure?.code === 'DRAFT_ACCESS_DENIED' ? 403 : failure?.status || 503);
   }

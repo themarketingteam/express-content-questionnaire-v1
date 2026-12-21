@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createExpressRetryHarness, retryAnswers, retryPayload } from './helpers/expressRetryHarness.mjs';
-import { deliverExpressRetryJob, recordExpressRetryFailure } from '../base44/shared/expressSubmissionRetry.ts';
 import { nextExpressRetryAt, expressRetryExclusion } from '../base44/shared/expressSubmissionRetryPolicy.ts';
+
+const { deliverExpressRetryJob, recordExpressRetryFailure } = await import('../base44/shared/expressSubmissionRetry.ts');
 
 test('clock-aligned retries skip the next hour boundary, including midnight and Chicago DST changes', () => {
   for (const [failed, due] of [

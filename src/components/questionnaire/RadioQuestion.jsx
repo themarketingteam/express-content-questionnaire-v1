@@ -10,10 +10,12 @@ export default function RadioQuestion({
   selected,
   onSelect,
   otherValue = "",
-  onOtherChange,
-  onInfoClick,
+  onOtherChange = undefined,
+  onInfoClick = undefined,
   isOpen = true,
-  onClick
+  onClick,
+  allowReset = true,
+  name = undefined
 }) {
   const hasOtherValue = (otherValue || "").trim().length > 0;
   const hasRadioSelection = selected && selected.trim().length > 0;
@@ -78,7 +80,7 @@ export default function RadioQuestion({
           </div>
           {isOpen && hint && <span className="text-sm text-slate-500 italic mt-1 block">{hint}</span>}
         </div>
-        {isOpen && hasAnySelection && (
+        {isOpen && allowReset && hasAnySelection && (
           <button
             type="button"
             onClick={handleClearSelection}
@@ -117,6 +119,7 @@ export default function RadioQuestion({
                 >
                   <input
                     type="radio"
+                    name={name}
                     checked={isSelected}
                     onChange={() => handleRadioSelect(option)}
                     className="w-5 h-5 accent-blue-600 cursor-pointer"

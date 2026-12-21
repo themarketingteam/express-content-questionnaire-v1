@@ -4,3 +4,4 @@ export const appParams = {
 };
 export const EXPRESS_BASE44_APP_ID = 'local-express-questionnaire';
 export const EXPRESS_BASE44_BACKEND_URL = 'http://localhost:5174';
+export const EXPRESS_QUESTIONNAIRE_URL = typeof window === 'undefined' ? 'http://localhost:5174/' : window.location.origin + '/';

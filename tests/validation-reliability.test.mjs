@@ -59,7 +59,7 @@ test("a non-empty required answer is complete without running optional validatio
     isQuestionComplete: () => true,
   });
   assert.equal(hasBlockingIncompleteItems(summary), false);
-  assert.equal(summary.completeCount, 12);
+  assert.equal(summary.completeCount, 13);
   assert.equal(summary.attentionItems.some((item) => ["3", "12"].includes(item.questionId)), false);
   assert.equal(summary.validationItems.every((item) => item.blocking === false), true);
 });

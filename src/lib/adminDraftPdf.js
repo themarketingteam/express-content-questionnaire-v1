@@ -169,11 +169,15 @@ export function prepareDraftPdfInput({ draft, submission = null }) {
     draft.created_date,
   );
 
+  const responses = safeJsonParse(useSubmission ? submission?.raw_responses_json : draft.responses_json);
+  const formData = canonicalPayloadToFormData(payload);
+  if (Object.hasOwn(responses || {}, "blogMigration")) formData.blogMigration = responses.blogMigration;
+
   return {
     businessName,
     domain,
     draftId: draft.id || "",
-    formData: canonicalPayloadToFormData(payload),
+    formData,
     payloadSnapshot: payload,
     questionnaireSessionId: String(
       metadata.questionnaire_session_id || draft.session_id || submission?.questionnaire_session_id || "",

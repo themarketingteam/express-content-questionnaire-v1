@@ -1,3 +1,5 @@
+import { EXPRESS_QUESTIONNAIRE_URL } from "@/lib/app-params";
+import BlogMigrationRecoveryActions from "@/components/admin/BlogMigrationRecoveryActions";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { Input } from "@/components/ui/input";
@@ -265,7 +267,6 @@ const SOURCE_LABEL = {
   empty_schema: "empty schema — no data available",
 };
 
-const EXPRESS_QUESTIONNAIRE_URL = "https://expressform.tmtwebsiteresources.xyz/";
 
 function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, recoveryGrant }) {
   const [expanded, setExpanded] = useState(false);
@@ -406,6 +407,11 @@ function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, r
 
   // Build canonical endpoint payload preview
   const preview = buildExpressDraftSubmissionPreview(draft);
+  const retainedAnswers = safeJsonParse(linkedSubmission?.raw_responses_json, null);
+  const retainedPayload = safeJsonParse(linkedSubmission?.transformed_payload_json, null);
+  const canResendQuestionnaire = linkedSubmission
+    ? Boolean(retainedAnswers && retainedPayload?.metadata && retainedPayload?.userdata)
+    : !isHistoricalVersion && !draft.final_submission_id && Boolean(mappedPayload?.userdata);
 
   const handleAction = async (actionKey, fn, { refresh = true } = {}) => {
     setActionLoading(actionKey);
@@ -419,9 +425,10 @@ function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, r
   const handleRetry = () => handleAction("retry", async () => {
     try {
       const res = await base44.functions.invoke("retryQuestionnaireIntakeSubmission", {
-        questionnaireSessionId: draft.session_id,
+        ...(linkedSubmission?.id
+          ? { submissionId: linkedSubmission.id }
+          : { questionnaireSessionId: draft.session_id, payload: mappedPayload }),
         forceRetry: true,
-        payload: preview?.payload || mappedPayload || null,
         recoveryGrant,
       });
       const data = res?.data || res;
@@ -806,11 +813,11 @@ function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, r
                 Edit Draft
               </Button>
               <Button size="sm" className="brand-button-primary"
-                disabled={isLoading || isHistoricalVersion}
+                disabled={isLoading || !canResendQuestionnaire}
                 onClick={handleRetry}
-                title="Re-sends the payload to Zapier every time. The webhook handles de-duplication.">
+                title={canResendQuestionnaire ? "Resends the retained questionnaire to Zapier." : "Create an editable copy if the original submission payload is unavailable."}>
                 {actionLoading === "retry" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                Retry Submission
+                Resend Questionnaire
               </Button>
               <ClientDataDeletionDialog
                 recordType="draft"
@@ -820,6 +827,12 @@ function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, r
                 disabled={isHistoricalVersion}
               />
             </div>
+            <BlogMigrationRecoveryActions
+              submissionId={linkedSubmission?.id}
+              recoveryGrant={recoveryGrant}
+              disabled={isLoading}
+              onResendQuestionnaire={canResendQuestionnaire ? handleRetry : undefined}
+            />
             <PayloadEditor
               draft={draft}
               initialPayload={preview.payload}

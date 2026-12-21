@@ -1,3 +1,4 @@
+import BlogMigrationRecoveryActions from "@/components/admin/BlogMigrationRecoveryActions";
 import React, { useCallback, useEffect, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { Card, CardContent } from "@/components/ui/card";
@@ -431,7 +432,7 @@ function IntakeRecordRow({ record: recordSummary, onRefresh, onLoadDetail, recov
                       }
                     }}>
                     {actionLoading === "force_retry" ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5 mr-1.5" />}
-                    Force Retry
+                    Resend Questionnaire
                   </Button>
                   <span className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 self-center">
                     Already linked — use only if relinking is intentional.
@@ -442,7 +443,7 @@ function IntakeRecordRow({ record: recordSummary, onRefresh, onLoadDetail, recov
                   className={record.status === "retry_failed" ? "bg-red-600 hover:bg-red-700" : "bg-blue-600 hover:bg-blue-700"}
                   onClick={() => handleRetry()}>
                   {actionLoading === "retry" ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5 mr-1.5" />}
-                  Retry Submission
+                  Resend Questionnaire
                 </Button>
               ) : (
                 <span className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded px-2 py-1">
@@ -450,6 +451,13 @@ function IntakeRecordRow({ record: recordSummary, onRefresh, onLoadDetail, recov
                 </span>
               )}
             </div>
+
+            <BlogMigrationRecoveryActions
+              submissionId={record.linked_submission_id}
+              recoveryGrant={recoveryGrant}
+              disabled={isLoading}
+              onResendQuestionnaire={record.transformed_payload_json ? () => handleRetry({ forceRetry: true }) : undefined}
+            />
 
             {/* AI action buttons */}
             <div className="flex flex-wrap gap-2">

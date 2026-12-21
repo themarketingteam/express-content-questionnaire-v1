@@ -59,6 +59,8 @@ import {
 import { normalizeExpressPageOrganizerFormData, countExpressPageSelections } from "@/lib/expressPageOrganizer";
 import { validatePageStructure } from "@/lib/pageOrganizerModel";
 import RadioQuestion from "../components/questionnaire/RadioQuestion";
+import BlogMigrationQuestion from "../components/questionnaire/BlogMigrationQuestion";
+import { normalizeBlogMigration } from "@/lib/blogMigration.js";
 import TextAreaQuestion from "../components/questionnaire/TextAreaQuestion";
 import GeographicQuestion from "../components/questionnaire/GeographicQuestion";
 import NumericRangeQuestion from "../components/questionnaire/NumericRangeQuestion";
@@ -118,6 +120,7 @@ const FIELD_TO_QUESTION = {
   clientChallenges: "10", clientChallengesOther: "10",
   clientOutcomes: "11", clientOutcomesOther: "11",
   idealClient: "12",
+  blogMigration: "13",
 };
 
 export default function Questionnaire() {
@@ -161,6 +164,13 @@ export default function Questionnaire() {
   // Text validation hook - must be declared before use
   const textValidation = useExpressTextValidation();
 
+  let blogMigrationError = "";
+  try {
+    normalizeBlogMigration(formData.blogMigration);
+  } catch (error) {
+    blogMigrationError = error.message;
+  }
+
   // Question completion checker - must be declared before incompleteSummary
   const isQuestionComplete = (questionNum) => {
     const hasAnswer = (field, otherField) => {
@@ -200,6 +210,7 @@ export default function Questionnaire() {
       case 10: return hasAnswer("clientChallenges", "clientChallengesOther");
       case 11: return hasAnswer("clientOutcomes", "clientOutcomesOther");
       case 12: return hasText(formData.idealClient);
+      case 13: return !blogMigrationError;
       default: return false;
     }
   };
@@ -343,7 +354,7 @@ export default function Questionnaire() {
     latestOrganizerFormRef.current = { ...getInitialExpressFormData(), ...serverState.formData };
     setFormData(latestOrganizerFormRef.current);
     setCompletedRecovery({ ...recovery, storageSaved });
-    setOpenQuestions(Array.from({ length: 12 }, (_, index) => index + 1));
+    setOpenQuestions(Array.from({ length: 13 }, (_, index) => index + 1));
     setShowConfirmModal(false);
     remoteDraftRef.current = serverDraft;
     setDraftSaveStatus({ state: 'submit_success', pendingLocalChanges: false, lastConfirmedRevision: Number(serverDraft.last_confirmed_revision || 0) });
@@ -598,7 +609,7 @@ export default function Questionnaire() {
     }
     const clientRevision = reserveClientSequence(draftRevisionRef);
     const expandedSnap = expandedSnapshotArg || Object.fromEntries(
-      Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
+      Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
     );
     // Use text validation hook status as canonical validation status
     const canonicalValidationStatus = validationStatusSnapshot || textValidation.getAllFieldStatuses();
@@ -636,7 +647,7 @@ export default function Questionnaire() {
     lastChangedQuestionIdRef.current = String(changedQuestionId || "");
     const clientRevision = reserveClientSequence(draftRevisionRef);
     const expandedSnap = Object.fromEntries(
-      Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
+      Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
     );
     const validationStatus = textValidation.getAllFieldStatuses();
     latestPendingDraftRef.current = createDraftMutationEnvelope(buildImmediateDraftRecord({
@@ -710,7 +721,7 @@ export default function Questionnaire() {
           validationStatus: textValidation.getAllFieldStatuses(),
           touchedQuestions,
           expandedQuestions: Object.fromEntries(
-            Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
+            Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
           ),
           error: err,
           submitAttemptId: "",
@@ -837,6 +848,7 @@ export default function Questionnaire() {
     clientOutcomes: { id: "11", type: "checkbox" },
     clientOutcomesOther: { id: "11", type: "checkbox" },
     idealClient: { id: "12", type: "textarea" },
+    blogMigration: { id: "13", type: "radio" },
   };
 
   const getQuestionMetaForField = (field) => QUESTION_META[field] || { id: "", type: "" };
@@ -1069,7 +1081,7 @@ export default function Questionnaire() {
         }
         if (restoredState.expandedQuestions && typeof restoredState.expandedQuestions === "object") {
           const expandedNums = [];
-          for (let questionNumber = 1; questionNumber <= 12; questionNumber += 1) {
+          for (let questionNumber = 1; questionNumber <= 13; questionNumber += 1) {
             if (restoredState.expandedQuestions[String(questionNumber)]) expandedNums.push(questionNumber);
           }
           setOpenQuestions(expandedNums.length > 0 ? expandedNums : [1]);
@@ -1081,7 +1093,7 @@ export default function Questionnaire() {
         writeStateMarkerCookie(questionnaireSessionId, restoredState.savedAt);
         if (!storageResult.confirmed) storageTelemetrySentRef.current = false;
       }
-      if (completed) setOpenQuestions(Array.from({ length: 12 }, (_, index) => index + 1));
+      if (completed) setOpenQuestions(Array.from({ length: 13 }, (_, index) => index + 1));
 
       const remoteHistory = selected.source === "server_draft"
         ? parseRemoteAnswerHistory(remoteDraft)
@@ -1199,7 +1211,7 @@ export default function Questionnaire() {
     const saveTimer = setTimeout(() => {
       const validationStatus = textValidation.getAllFieldStatuses();
       const expandedQuestions = Object.fromEntries(
-        Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
+        Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
       );
       
       // Build versioned persisted state
@@ -1240,7 +1252,7 @@ export default function Questionnaire() {
       // Save versioned persisted state to localStorage (primary)
       const validationStatus = textValidation.getAllFieldStatuses();
       const expandedQuestions = Object.fromEntries(
-        Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
+        Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
       );
       const persistedState = buildPersistedState({
         formData,
@@ -1422,14 +1434,14 @@ export default function Questionnaire() {
   };
 
   const isFormValid = () => {
-    for (let i = 1; i <= 12; i++) {
+    for (let i = 1; i <= 13; i++) {
       if (!isQuestionComplete(i)) return false;
     }
     return true;
   };
 
   const handleExpandAll = () => {
-    setOpenQuestions([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    setOpenQuestions([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   };
 
   const handleCollapseAll = () => {
@@ -1497,7 +1509,7 @@ export default function Questionnaire() {
     setSubmitValidationIssues([]);
     setSubmitValidationWarnings([]);
 
-    const rawFormData = { ...formData };
+    const rawFormData = { ...formData, blogMigration: formData.blogMigration ?? { requested: false } };
 
     try {
       // Step 1: Run submit-time text validation
@@ -1567,7 +1579,7 @@ export default function Questionnaire() {
         validationStatus: finalValidationStatus,
         touchedQuestions,
         expandedQuestions: Object.fromEntries(
-          Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
+          Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
         ),
         credentials: urlCredentials,
         businessNameParam: businessName || businessNameParam,
@@ -1629,7 +1641,7 @@ export default function Questionnaire() {
         validationStatus: finalValidationStatus,
         touchedQuestions,
         expandedQuestions: Object.fromEntries(
-          Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
+          Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestions.includes(i + 1)])
         ),
         credentials: urlCredentials,
         domainParam,
@@ -1988,13 +2000,13 @@ export default function Questionnaire() {
   // Helper functions for converting between openQuestions array and expandedQuestions object
   const openQuestionsToExpandedQuestionsObject = (openQuestionsArray) => {
     return Object.fromEntries(
-      Array.from({ length: 12 }, (_, i) => [String(i + 1), openQuestionsArray.includes(i + 1)])
+      Array.from({ length: 13 }, (_, i) => [String(i + 1), openQuestionsArray.includes(i + 1)])
     );
   };
 
   const expandedQuestionsObjectToOpenQuestions = (expandedQuestionsObject) => {
     const openNums = [];
-    for (let i = 1; i <= 12; i++) {
+    for (let i = 1; i <= 13; i++) {
       if (expandedQuestionsObject[String(i)]) {
         openNums.push(i);
       }
@@ -2578,6 +2590,17 @@ export default function Questionnaire() {
                   })()}
                 </div>
               )}
+            </div>
+            <div ref={el => questionRefs.current[13] = el}>
+              <BlogMigrationQuestion
+                questionNumber={13}
+                value={formData.blogMigration}
+                onChange={(value) => updateField("blogMigration", value)}
+                isOpen={openQuestions.includes(13)}
+                onClick={() => handleQuestionClick(13)}
+                error={blogMigrationError}
+                showError={submitAttemptedWithIncomplete}
+              />
             </div>
           </section>
 

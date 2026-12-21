@@ -2,6 +2,13 @@
   "name": "ExpressSubmissionRetryJob",
   "type": "object",
   "properties": {
+    "blog_migration_status": { "type": "string", "enum": ["pending", "retry_waiting", "queued", "failed"] },
+    "blog_migration_automatic": { "type": "boolean" },
+    "blog_migration_request_json": { "type": "string" },
+    "blog_migration_run_id": { "type": "string" },
+    "blog_migration_error": { "type": "string" },
+    "blog_migration_next_at": { "type": "string" },
+    "blog_migration_attempts": { "type": "number" },
     "job_key": {
       "type": "string"
     },

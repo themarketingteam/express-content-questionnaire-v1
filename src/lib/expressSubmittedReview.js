@@ -1,3 +1,5 @@
+import { BLOG_MIGRATION_QUESTION, formatBlogMigration } from "./blogMigration.js";
+
 const questions = [
   ['What type of IT company are you?', 'itCompanyType', 'itCompanyTypeOther'],
   ['What are your primary service offerings?', 'serviceOfferings', 'serviceOfferingsOther', 'serviceOfferingsStructure'],
@@ -15,7 +17,7 @@ const questions = [
 
 /** Display the retained answers without normalizing/re-projecting old selections. */
 export function buildExpressSubmittedReview(formData = {}) {
-  return questions.map(([title, field, other, structure], index) => ({
+  const rows = questions.map(([title, field, other, structure], index) => ({
     number: index + 1,
     title,
     values: (Array.isArray(formData[field]) ? formData[field] : [formData[field]])
@@ -24,5 +26,9 @@ export function buildExpressSubmittedReview(formData = {}) {
     other: other && typeof formData[other] === 'string' ? formData[other] : '',
     pages: structure && Array.isArray(formData[structure]?.pages) ? formData[structure].pages : null,
   }));
+  if (Object.hasOwn(formData, "blogMigration")) {
+    rows.push({ number: 13, title: BLOG_MIGRATION_QUESTION, values: formatBlogMigration(formData.blogMigration), other: "", pages: null });
+  }
+  return rows;
 }
 

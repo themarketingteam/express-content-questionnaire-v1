@@ -1,3 +1,4 @@
+import { BLOG_MIGRATION_QUESTION, formatBlogMigration } from "../../lib/blogMigration.js";
 import { jsPDF } from "jspdf";
 import { format } from "date-fns";
 import { formatOrganizedAnswer, hasOrganizedAnswer, normalizeExpressDisplayFormData } from "../../lib/pageOrganizerDisplay.js";
@@ -19,6 +20,8 @@ export const QUESTIONS = [
   { id: 11, title: "What outcomes do your clients want most from working with you?", field: "clientOutcomes", otherField: "clientOutcomesOther" },
   { id: 12, title: "Briefly describe your ideal client.", field: "idealClient" },
 ];
+
+const BLOG_MIGRATION_PDF_QUESTION = { id: 13, title: BLOG_MIGRATION_QUESTION, field: "blogMigration" };
 
 const TEMPLATE = Object.freeze({
   pageWidth: 612,
@@ -93,6 +96,7 @@ export function buildQuestionnairePdfFilename(businessName, generatedAt = new Da
 }
 
 export function formatAnswer(field, formData, otherField) {
+  if (field === "blogMigration") return toPdfText(formatBlogMigration(formData.blogMigration).join("\n"));
   if (hasOrganizedAnswer(formData, field)) return toPdfText(formatOrganizedAnswer(formData[`${field}Structure`]));
   const value = formData?.[field];
   const otherValue = otherField ? formData?.[otherField] : "";
@@ -134,7 +138,8 @@ function calculateBusinessRows(pdf, businessName, domain, submissionDate) {
 }
 
 function calculateQuestionRows(pdf, formData) {
-  return QUESTIONS.map((question, index) => {
+  const questions = Object.hasOwn(formData, "blogMigration") ? [...QUESTIONS, BLOG_MIGRATION_PDF_QUESTION] : QUESTIONS;
+  return questions.map((question, index) => {
     const answer = formatAnswer(question.field, formData, question.otherField);
     const questionLines = splitText(pdf, question.title, TEMPLATE.questionColumnWidth - 17, {
       size: 10,
@@ -147,7 +152,7 @@ function calculateQuestionRows(pdf, formData) {
     const questionContentHeight = 35.75 + questionLines.length * 12.1 + 9;
     const answerContentHeight = 18 + answerLines.length * 12.6 + 10;
     const height = Math.max(
-      QUESTION_MIN_HEIGHTS[index],
+      QUESTION_MIN_HEIGHTS[index] ?? QUESTION_MIN_HEIGHTS[0],
       questionContentHeight,
       answerContentHeight,
     );
@@ -167,6 +172,8 @@ function calculateLayout(pdf, formData, businessName, domain, submittedAt) {
   const submissionDate = format(submittedAt, "M/d/yyyy");
   const businessRows = calculateBusinessRows(pdf, businessName, domain, submissionDate);
   const questionRows = calculateQuestionRows(pdf, formData);
+  const lastRow = questionRows.at(-1);
+  const continuation = lastRow?.id === 13 && lastRow.height > 5_000 ? questionRows.pop() : null;
 
   const businessRowsTop = 335;
   const businessRowsBottom = businessRowsTop
@@ -196,6 +203,7 @@ function calculateLayout(pdf, formData, businessName, domain, submittedAt) {
 
   return {
     businessRows,
+    continuation,
     businessRowsBottom,
     businessRowsTop,
     pageHeight,
@@ -332,6 +340,18 @@ export function createQuestionnairePDF(formData, businessName, domain, options =
   layout.questionRows.slice(0, 7).forEach((row) => drawQuestionRow(pdf, row));
   drawSectionBar(pdf, layout.sectionTwoTop, "Section 2: About Your Target Clients");
   layout.questionRows.slice(7).forEach((row) => drawQuestionRow(pdf, row));
+  if (layout.continuation) {
+    const lines = splitText(pdf, layout.continuation.answer, TEMPLATE.contentWidth - 18);
+    const linesPerPage = 48;
+    for (let index = 0; index < lines.length; index += linesPerPage) {
+      pdf.addPage([TEMPLATE.pageWidth, 792], "portrait");
+      drawSectionBar(pdf, 56, "Blog migration");
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(10);
+      pdf.setTextColor(COLORS.black);
+      pdf.text(lines.slice(index, index + linesPerPage), TEMPLATE.contentLeft + 9, 108, { lineHeightFactor: 1.26 });
+    }
+  }
 
   return { layout, pdf };
 }

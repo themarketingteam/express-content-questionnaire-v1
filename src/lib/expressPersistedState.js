@@ -1,6 +1,7 @@
+import { readBlogMigrationDraft } from "./blogMigration.js";
 import { normalizeExpressPageOrganizerFormData, expressPageOrganizerFields } from './expressPageOrganizer.js';
-import { getInitialExpressFormData } from "@/lib/expressQuestionnairePayload";
-import { safeLocalStorageGet, safeLocalStorageSet, safeJsonParse } from "@/lib/browserSafety";
+import { getInitialExpressFormData } from "./expressQuestionnairePayload.js";
+import { safeLocalStorageGet, safeLocalStorageSet, safeJsonParse } from "./browserSafety.js";
 
 /** @typedef {Record<string, *>} ExpressFormData */
 /** @typedef {{ label: string, lat: number | null, lon: number | null, place_id: string | null, source: string }} GeographicAreaMeta */
@@ -113,7 +114,8 @@ export function getDefaultExpandedQuestions() {
     "9": false,
     "10": false,
     "11": false,
-    "12": false
+    "12": false,
+    "13": false
   };
 }
 
@@ -246,6 +248,7 @@ export function normalizeExpressFormData(value) {
     clientOutcomes: normalizeStringArray(value.clientOutcomes),
     clientOutcomesOther: normalizeLiveString(value.clientOutcomesOther, ""),
     idealClient: normalizeLiveString(value.idealClient, ""),
+    ...(Object.hasOwn(value, "blogMigration") ? { blogMigration: readBlogMigrationDraft(value.blogMigration) } : {}),
     ...expressPageOrganizerFields(value)
   });
 }
@@ -317,7 +320,7 @@ export function normalizeTouchedQuestions(value) {
 
   /** @type {Record<string, boolean>} */
   const normalized = {};
-  for (let i = 1; i <= 12; i++) {
+  for (let i = 1; i <= 13; i++) {
     const key = String(i);
     normalized[key] = value[key] === true;
   }
@@ -338,7 +341,7 @@ export function normalizeExpandedQuestions(value) {
 
   /** @type {Record<string, boolean>} */
   const normalized = {};
-  for (let i = 1; i <= 12; i++) {
+  for (let i = 1; i <= 13; i++) {
     const key = String(i);
     normalized[key] = value[key] === true;
   }
