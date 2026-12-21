@@ -158,6 +158,19 @@ export function requireExpressRecoveryIntegrity(payload, ...rawSnapshots) {
   return { ok: true, checkedFields: [...new Set(checks.flatMap((check) => check.checkedFields))] };
 }
 
+/** Match a receipt to an existing recovered draft before using that draft as evidence. */
+export function isExpressRecoveryReceiptLinkedToDraft(receipt, draft) {
+  if (!receipt?.id || !draft?.id || !draft.session_id) return false;
+  const linkedReceipt = draft.final_submission_id;
+  const linkedDraft = receipt.linked_draft_id;
+  const sessionId = receipt.questionnaire_session_id;
+  if ((linkedReceipt && linkedReceipt !== receipt.id)
+    || (linkedDraft && linkedDraft !== draft.id)
+    || (sessionId && sessionId !== draft.session_id)) return false;
+  return Boolean(linkedReceipt || linkedDraft
+    || (sessionId && receipt.submit_attempt_id && receipt.submit_attempt_id === draft.submit_attempt_id));
+}
+
 /** Verify an existing final row before treating it as a receipt or redelivering it. */
 export function requireExpressRecoveryReceipt(record, payload, ...rawSnapshots) {
   try {

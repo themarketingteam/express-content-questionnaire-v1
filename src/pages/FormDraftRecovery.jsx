@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import LocalRecoveryBackupsPanel from "@/components/admin/LocalRecoveryBackupsPanel";
 import { writeLocalFailedSubmissionBackup } from "@/lib/localRecoveryBackup";
 import QuestionnaireIntakeRecovery from "@/components/admin/QuestionnaireIntakeRecovery";
-import { buildExpressDraftSubmissionPreview } from "@/lib/expressDraftSubmissionPreview";
+import { buildExpressDraftResendRequest, buildExpressDraftSubmissionPreview } from "@/lib/expressDraftSubmissionPreview";
 import PayloadEditor from "@/components/admin/PayloadEditor";
 import DraftPdfManager from "@/components/admin/DraftPdfManager";
 import AdminFloatingMenu from "@/components/admin/AdminFloatingMenu";
@@ -407,11 +407,8 @@ function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, r
 
   // Build canonical endpoint payload preview
   const preview = buildExpressDraftSubmissionPreview(draft);
-  const retainedAnswers = safeJsonParse(linkedSubmission?.raw_responses_json, null);
-  const retainedPayload = safeJsonParse(linkedSubmission?.transformed_payload_json, null);
-  const canResendQuestionnaire = linkedSubmission
-    ? Boolean(retainedAnswers && retainedPayload?.metadata && retainedPayload?.userdata)
-    : !isHistoricalVersion && !draft.final_submission_id && Boolean(mappedPayload?.userdata);
+  const resendRequest = buildExpressDraftResendRequest({ draft, submission: linkedSubmission, isHistoricalVersion, preview });
+  const canResendQuestionnaire = Boolean(resendRequest);
 
   const handleAction = async (actionKey, fn, { refresh = true } = {}) => {
     setActionLoading(actionKey);
@@ -424,10 +421,9 @@ function DraftRow({ draft: draftSummary, isDuplicate, onRefresh, onLoadDetail, r
 
   const handleRetry = () => handleAction("retry", async () => {
     try {
+      if (!resendRequest) return;
       const res = await base44.functions.invoke("retryQuestionnaireIntakeSubmission", {
-        ...(linkedSubmission?.id
-          ? { submissionId: linkedSubmission.id }
-          : { questionnaireSessionId: draft.session_id, payload: mappedPayload }),
+        ...resendRequest,
         forceRetry: true,
         recoveryGrant,
       });

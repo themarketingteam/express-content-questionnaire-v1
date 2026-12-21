@@ -2,7 +2,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { secrets } from 'base44:runtime';
 import { authorizeRecoveryRequest } from '../../shared/recoveryAuthorization.ts';
 import { withSubmissionSessionLease } from '../../shared/submissionCoordinator.ts';
-import { requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt } from '../../shared/expressSubmissionIntegrity.js';
+import { inspectExpressSubmissionIntegrity, isExpressRecoveryReceiptLinkedToDraft, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt } from '../../shared/expressSubmissionIntegrity.js';
 import { prepareExpressRetryJob, linkExpressRetryIntake, attachExpressRetryReceipt, processExpressRetryJobLocked, recordExpressRetryFailure, expressRetrySummary, hasKnownExpressDeliveryFailure } from '../../shared/expressSubmissionRetry.ts';
 
 const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Cache-Control': 'no-store' };
@@ -28,11 +28,21 @@ export default async function (req: Request): Promise<Response> {
     else if (!explicitReceipt && body.questionnaireSessionId) intake = (await base44.asServiceRole.entities.FormSubmissionIntake.filter({ questionnaire_session_id: body.questionnaireSessionId }, '-created_date', 1))[0] || null;
     const payload = parse(explicitReceipt ? explicitReceipt.transformed_payload_json : body.payload || intake?.transformed_payload_json);
     const receiptRaw = parse(explicitReceipt?.raw_responses_json);
+    const hasReceiptAnswers = inspectExpressSubmissionIntegrity(receiptRaw, payload).available;
+    const receiptUnavailable = () => json({ success: false, error: 'The original submission payload is unavailable. Create an editable copy from a retained answer version.' }, 409);
+    let linkedRecoveryDraft: any = null;
     if (explicitReceipt) {
-      if (!payload || !receiptRaw) return json({ success: false, error: 'The original submission payload is unavailable. Create an editable copy from a retained answer version.' }, 409);
-      requireExpressRecoveryReceipt(explicitReceipt, payload, receiptRaw);
+      if (!payload?.metadata || !payload?.userdata) return receiptUnavailable();
+      if (hasReceiptAnswers) {
+        requireExpressRecoveryReceipt(explicitReceipt, payload, receiptRaw);
+      } else {
+        if (typeof body.recoveryDraftId !== 'string' || !body.recoveryDraftId) return receiptUnavailable();
+        linkedRecoveryDraft = await base44.asServiceRole.entities.FormDraft.get(body.recoveryDraftId).catch(() => null);
+        if (!isExpressRecoveryReceiptLinkedToDraft(explicitReceipt, linkedRecoveryDraft)
+          || (payload.metadata.questionnaire_session_id && payload.metadata.questionnaire_session_id !== linkedRecoveryDraft.session_id)) return receiptUnavailable();
+      }
     }
-    let sessionId = explicitReceipt?.questionnaire_session_id || intake?.questionnaire_session_id || body.questionnaireSessionId || payload?.metadata?.questionnaire_session_id;
+    let sessionId = linkedRecoveryDraft?.session_id || explicitReceipt?.questionnaire_session_id || intake?.questionnaire_session_id || body.questionnaireSessionId || payload?.metadata?.questionnaire_session_id;
     const attemptId = intake?.submit_attempt_id || payload?.metadata?.submit_attempt_id;
     if (!sessionId && attemptId) {
       const escaped = String(attemptId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -40,7 +50,7 @@ export default async function (req: Request): Promise<Response> {
       if (sources.length === 1) sessionId = sources[0].session_id;
     }
     if (!sessionId || !payload?.metadata || !payload?.userdata) return json({ success: false, error: 'The retained submission payload and session are required.' }, 400);
-    const initialSnapshot = explicitReceipt ? {
+    const initialSnapshot = explicitReceipt && hasReceiptAnswers ? {
       responses_json: explicitReceipt.raw_responses_json,
       mapped_payload_json: explicitReceipt.transformed_payload_json,
       business_name: explicitReceipt.business_name,
@@ -48,18 +58,24 @@ export default async function (req: Request): Promise<Response> {
       final_submission_id: explicitReceipt.id,
       status: 'submitted',
     } : {};
-    return await withSubmissionSessionLease({ base44, sessionId, initialSnapshot, purpose: `protected-express-retry:${sessionId}`,
+    const authority = linkedRecoveryDraft ? { trustedDraftId: linkedRecoveryDraft.id } : {};
+    return await withSubmissionSessionLease({ base44, sessionId, initialSnapshot, authority, purpose: `protected-express-retry:${sessionId}`,
       operation: async (draft, lease) => {
-        const raw = receiptRaw || parse(intake?.raw_responses_json) || parse(draft.responses_json);
+        const raw = hasReceiptAnswers ? receiptRaw : parse(intake?.raw_responses_json) || parse(draft.responses_json);
+        if (linkedRecoveryDraft) {
+          if (!isExpressRecoveryReceiptLinkedToDraft(explicitReceipt, draft)
+            || !inspectExpressSubmissionIntegrity(raw, payload).available) return receiptUnavailable();
+          requireExpressRecoveryReceipt(explicitReceipt, payload, raw);
+        }
         requireExpressRecoveryIntegrity(payload, raw, draft.responses_json);
-        const prior = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.filter({ source_draft_id: draft.id }, '-created_date', 50);
-        let job = await prepareExpressRetryJob({ base44, draft, lease, rawResponses: raw, payload, intakeId: intake?.id || '',
-          admissionKind: body.forceRetry === true ? 'manual_force' : 'manual_retry', trustedManual: true });
-        if (intake) job = await linkExpressRetryIntake({ base44, job, intake });
         let receipts = await base44.asServiceRole.entities.FormSubmission.filter({ questionnaire_session_id: sessionId }, '-created_date', 2);
         if (!receipts.length && attemptId) receipts = await base44.asServiceRole.entities.FormSubmission.filter({ submit_attempt_id: attemptId }, '-created_date', 2);
         if (explicitReceipt && (receipts.length !== 1 || receipts[0].id !== explicitReceipt.id)) return json({ success: false, error: 'The retained session does not uniquely identify this submission.' }, 409);
         if (receipts.length > 1) return json({ success: false, code: 'AMBIGUOUS_RETRY_RECEIPT', error: 'Multiple receipts require review.' }, 409);
+        const prior = await base44.asServiceRole.entities.ExpressSubmissionRetryJob.filter({ source_draft_id: draft.id }, '-created_date', 50);
+        let job = await prepareExpressRetryJob({ base44, draft, lease, rawResponses: raw, payload, intakeId: intake?.id || '',
+          admissionKind: body.forceRetry === true ? 'manual_force' : 'manual_retry', trustedManual: true });
+        if (intake) job = await linkExpressRetryIntake({ base44, job, intake });
         if (receipts[0]) {
           job = await attachExpressRetryReceipt({ base44, job, receipt: receipts[0] });
           const historicalUnknown = !prior.some((saved: any) => saved.id === job.id)

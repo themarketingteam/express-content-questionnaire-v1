@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createExpressRetryHarness } from './helpers/expressRetryHarness.mjs';
 import { hydrateFormSubmissionEntity } from './helpers/base44EntityHydration.mjs';
 import * as organizer from '../base44/shared/pageOrganizerContract.js';
+import { buildExpressDraftResendRequest, buildExpressDraftSubmissionPreview } from '../src/lib/expressDraftSubmissionPreview.js';
 import { requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt } from '../base44/shared/expressSubmissionIntegrity.js';
 import { buildExpressSubmissionPayload, getInitialExpressFormData, mapExpressPayloadToFormSubmissionRecord } from '../src/lib/expressQuestionnairePayload.js';
 
@@ -119,4 +120,76 @@ test('force retry reuses an intact attempt-only historical receipt', async () =>
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(result.body.alreadySubmitted, true);
   assert.equal(harness.calls.creates, 0);
+});
+
+test('a current draft without a saved mapping can still resend its validated preview', async () => {
+  const data = fixture();
+  data.draft.mapped_payload_json = '';
+  const preview = buildExpressDraftSubmissionPreview(data.draft);
+  assert.equal(preview.source, 'reconstructed_from_responses_json');
+  const request = buildExpressDraftResendRequest({ draft: data.draft, preview });
+  assert.deepEqual(request, { questionnaireSessionId: data.draft.session_id, payload: preview.payload });
+
+  const harness = await createExpressRetryHarness({ raw: data.raw, identity: data.draft });
+  const resend = await harness.handler('retryQuestionnaireIntakeSubmission');
+  const result = await resend({ ...request, forceRetry: true });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.zapierSent, true);
+  assert.equal(harness.tables.FormSubmission.length, 1);
+  assert.equal(harness.effects.fetches.length, 1);
+  assert.deepEqual(JSON.parse(harness.effects.fetches[0].body).userdata, preview.payload.userdata);
+});
+
+test('a historical receipt without its own raw capture can resend from its exact current linked draft', async () => {
+  const data = fixture();
+  const final = { ...existingFinal(data), raw_responses_json: '{}', zapier_sent: true };
+  data.draft.final_submission_id = final.id;
+  data.draft.status = 'submitted';
+  const preview = buildExpressDraftSubmissionPreview(data.draft);
+  const request = buildExpressDraftResendRequest({ draft: data.draft, submission: final, preview });
+  assert.deepEqual(request, { submissionId: final.id, recoveryDraftId: data.draft.id });
+
+  const harness = await createExpressRetryHarness({ raw: data.raw, identity: data.draft });
+  harness.tables.FormSubmission.push(final);
+  const resend = await harness.handler('retryQuestionnaireIntakeSubmission');
+  const result = await resend({ ...request, forceRetry: true });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.linkedSubmissionId, final.id);
+  assert.equal(result.body.alreadySubmitted, true);
+  assert.equal(harness.tables.FormSubmission.length, 1);
+  assert.equal(harness.tables.FormSubmission[0].raw_responses_json, '{}');
+  assert.equal(harness.effects.fetches.length, 1);
+  assert.deepEqual(JSON.parse(harness.effects.fetches[0].body).userdata, data.payload.userdata);
+});
+
+test('receipt redelivery stays blocked without an exact retained payload and matching answers', async () => {
+  for (const scenario of ['historical draft view', 'unlinked draft', 'changed answers', 'missing receipt payload', 'ambiguous receipt']) {
+    const data = fixture();
+    const final = { ...existingFinal(data), raw_responses_json: '', zapier_sent: true };
+    data.draft.final_submission_id = scenario === 'unlinked draft' ? 'another-final' : final.id;
+    if (scenario === 'changed answers') {
+      data.draft.responses_json = JSON.stringify({ ...data.raw, differentiation: 'Newer draft-only text.' });
+    }
+    if (scenario === 'missing receipt payload') final.transformed_payload_json = '';
+    const isHistoricalVersion = scenario === 'historical draft view';
+    const request = buildExpressDraftResendRequest({
+      draft: data.draft, submission: final, isHistoricalVersion, preview: buildExpressDraftSubmissionPreview(data.draft),
+    });
+    if (scenario === 'ambiguous receipt') assert.equal(request?.submissionId, final.id);
+    else assert.equal(request, null, scenario);
+
+    const harness = await createExpressRetryHarness({ raw: data.raw, identity: data.draft });
+    harness.tables.FormSubmission.push(final);
+    if (scenario === 'ambiguous receipt') harness.tables.FormSubmission.push({ ...final, id: 'duplicate-receipt' });
+    const resend = await harness.handler('retryQuestionnaireIntakeSubmission');
+    const result = await resend({
+      submissionId: final.id,
+      ...(isHistoricalVersion ? {} : { recoveryDraftId: data.draft.id }),
+      forceRetry: true,
+    });
+    assert.equal(result.status, 409, JSON.stringify({ scenario, body: result.body }));
+    assert.equal(harness.tables.FormSubmission.length, scenario === 'ambiguous receipt' ? 2 : 1, scenario);
+    assert.equal(harness.tables.ExpressSubmissionRetryJob.length, 0, scenario);
+    assert.equal(harness.effects.fetches.length, 0, scenario);
+  }
 });

@@ -11,6 +11,7 @@ import {
 } from "./expressQuestionnairePayload.js";
 import { retainMappedPageStructures } from './pageOrganizerDisplay.js';
 import { validateOrganizedPayload } from '../../base44/shared/pageOrganizerContract.js';
+import { inspectExpressSubmissionIntegrity, isExpressRecoveryReceiptLinkedToDraft } from '../../base44/shared/expressSubmissionIntegrity.js';
 
 function safeJsonParse(value, fallback = null) {
   if (!value) return fallback;
@@ -190,6 +191,26 @@ export function buildExpressDraftSubmissionPreview(draft, _options = {}) {
     validationErrors,
     missingRequiredFields,
   };
+}
+
+/** Choose a verified source for the Recovery row’s existing questionnaire resend. */
+export function buildExpressDraftResendRequest({ draft, submission, isHistoricalVersion, preview }) {
+  if (submission?.id) {
+    const payload = safeJsonParse(submission.transformed_payload_json);
+    if (!payload?.metadata || !payload?.userdata) return null;
+
+    const retained = inspectExpressSubmissionIntegrity(safeJsonParse(submission.raw_responses_json), payload);
+    if (retained.available) return retained.ok ? { submissionId: submission.id } : null;
+
+    if (isHistoricalVersion || !isExpressRecoveryReceiptLinkedToDraft(submission, draft)) return null;
+    const checkpoint = inspectExpressSubmissionIntegrity(safeJsonParse(draft.responses_json), payload);
+    return checkpoint.ok ? { submissionId: submission.id, recoveryDraftId: draft.id } : null;
+  }
+
+  if (isHistoricalVersion || !draft?.session_id || draft.final_submission_id || !preview?.ok) return null;
+  if (preview.source === "reconstructed_from_responses_json"
+    && !inspectExpressSubmissionIntegrity(safeJsonParse(draft.responses_json), preview.payload).ok) return null;
+  return { questionnaireSessionId: draft.session_id, payload: preview.payload };
 }
 
 function _emptySchema({ business_name = "", sessionId = "", submitAttemptId = "" } = {}) {

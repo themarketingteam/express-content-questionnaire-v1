@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import * as policy from '../../base44/shared/expressSubmissionRetryPolicy.ts';
 import { withSubmissionSessionLease } from '../../base44/shared/submissionCoordinator.ts';
-import { inspectExpressSubmissionIntegrity, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt } from '../../base44/shared/expressSubmissionIntegrity.js';
+import { inspectExpressSubmissionIntegrity, isExpressRecoveryReceiptLinkedToDraft, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt } from '../../base44/shared/expressSubmissionIntegrity.js';
 import { validateExpressOrganizerLimits } from '../../base44/shared/pageOrganizerContract.js';
 import * as organizer from '../../base44/shared/pageOrganizerContract.js';
 import { createQuestionnaireVersion } from '../../base44/shared/questionnaireVersions.ts';
@@ -103,7 +103,8 @@ export async function createExpressRetryHarness({ raw = retryAnswers(), identity
     let code = source.replace(/^import[\s\S]*?;\n/gm, '').replace(/export default async function\s*\(/, 'const handler = async function (').replace(/^export /gm, '');
     code = stripTypeScriptTypes(code);
     const context = { ...retry, ...policy, ...organizer, ...blogMigration, waitUntil: () => {},
-      prepareExpressRetryJob: (args) => retry.prepareExpressRetryJob({ now: '2026-11-23T21:33:00.000Z', ...args }), withSubmissionSessionLease, withEntityLease, inspectExpressSubmissionIntegrity, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt, validateExpressOrganizerLimits, createQuestionnaireVersion, payloadFromStoredExpressSubmission, safeRecoveryLog() {},
+      readBlogMigrationWebhookSecrets: () => ({ webhookUrl: '', webhookToken: '' }),
+      prepareExpressRetryJob: (args) => retry.prepareExpressRetryJob({ now: '2026-11-23T21:33:00.000Z', ...args }), withSubmissionSessionLease, withEntityLease, inspectExpressSubmissionIntegrity, isExpressRecoveryReceiptLinkedToDraft, requireExpressRecoveryIntegrity, requireExpressRecoveryReceipt, validateExpressOrganizerLimits, createQuestionnaireVersion, payloadFromStoredExpressSubmission, safeRecoveryLog() {},
       Response, Request, TextEncoder, URL, crypto, console, AbortSignal, Date, fetch: mockFetch,
       createClientFromRequest: () => base44, secrets: { get: () => 'controlled-recovery-secret' },
       authorizeRecoveryRequest: async () => ({ authorized: role === 'admin', mode: 'admin', error: 'Administrator required' }),
